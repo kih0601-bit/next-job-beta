@@ -234,7 +234,7 @@
       var parts = [];
       var regs = unit.region || [];
       var nation = regs.some(function (r) { return /전국|재택|원격/.test(String(r)); });
-      if (nation) parts.push('전국 근무');
+      if (nation) parts.push('전국 모집');
       else if (profile.region_flexible) parts.push('지역 무관');
       else parts.push(profile.region + ' 근무지 일치');
       var eduMin = a.education_min || '학력무관';
@@ -587,7 +587,7 @@
     if (!p || typeof p !== 'object') return base;
     var out = {
       presetId: typeof p.presetId === 'string' ? p.presetId : 'custom',
-      age: clampInt(p.age, 15, 80, base.age),
+      age: (p.age === null || p.age === undefined || p.age === '') ? null : clampInt(p.age, 15, 80, base.age),
       gender: (p.gender === '여성' || p.gender === '남성') ? p.gender : base.gender,
       education: EDUS.indexOf(p.education) !== -1 ? p.education : base.education,
       region: REGION_OPTIONS.indexOf(p.region) !== -1 ? p.region : base.region,
@@ -689,16 +689,17 @@
     state.detailKey = null;
   }
 
+  function ageLabel(p) { return p.age == null ? '나이 미입력' : p.age + '세'; }
   function profileSummary(p) {
     var emp = (p.employment_allowed || []).join('/') || '없음';
     var lic = (p.licenses || []).join(', ') || '없음';
     var reg = p.region_flexible ? '지역 무관' : p.region;
-    return p.age + '세 ' + p.gender + ' · ' + p.education + ' · ' + reg + ' · 경력 ' + p.experience_years + '년 · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
+    return ageLabel(p) + ' ' + p.gender + ' · ' + p.education + ' · ' + reg + ' · 경력 ' + (p.experience_years || 0) + '년 · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
       + (p.disability === '있음' ? ' · 장애 있음' : '') + (p.veteran === '취업지원대상자' ? ' · 취업지원대상자' : '');
   }
   function profileSummaryShort(p) {
     var reg = p.region_flexible ? '지역 무관' : p.region;
-    return p.age + '세 ' + p.gender + ' · ' + reg + ' · ' + ((p.employment_allowed || []).join('/') || '고용형태 없음');
+    return ageLabel(p) + ' ' + p.gender + ' · ' + reg + ' · ' + ((p.employment_allowed || []).join('/') || '고용형태 없음');
   }
 
   // ---------- 표시/필터 ----------
@@ -799,54 +800,34 @@
     return '<span class="tag-lic' + (isPro ? '' : ' check') + '">' + esc(why) + (matched ? ' · ' + esc(matched) : '') + '</span>';
   }
 
-  // ---------- 기관 모노그램 (키워드 색상 + 2글자 약칭 · 하드코딩 ID 없음) ----------
-  var ORG_COLOR_RULES = [
-    { cls: 'care', re: /병원|의료원|의료|보건|복지|건강|보훈|재활|요양|적십자|암센터|시험원|청소년|노인|자활/ },
-    { cls: 'fin', re: /연금|금융|보증|주택|은행|자산|투자|무역|신용|기금|예금|보험|거래소|회계/ },
-    { cls: 'edu', re: /교육청|교육지원청|교육원|학교|대학교|대학|유치원|학술|폴리텍/ },
-    { cls: 'transit', re: /철도|코레일|교통|도로|항만|공항|버스|해운|해양|우체국|물류|방송통신|전파/ },
-    { cls: 'energy', re: /전력|한전|에너지|가스|수자원|발전|용수|수도|환경|기상|석탄/ }
+  // ---------- 기관 모노그램 (기관 계열 2~3글자 라벨 + 저채도 틴트 · 하드코딩 ID 없음) ----------
+  // 줄임말(예: '서발'·'시험') 대신 기관 성격이 바로 읽히는 계열 라벨. 위에서부터 먼저 맞는 규칙 하나를 쓴다.
+  // 색(tone)도 계열에서 그대로 파생된다.
+  var ORG_CAT_RULES = [
+    { cat: '보건', tone: 'care', re: /병원|의료원|혈액원|암센터|적십자|국가시험원|보건의료|보건/ },
+    { cat: '교육', tone: 'edu', re: /교육청|교육지원청|교육원|학교|폴리텍|유치원|대학교|대학/ },
+    { cat: '복지', tone: 'care', re: /복지|노인|청소년|자활|아동|보훈|장애|요양/ },
+    { cat: '무역', tone: 'fin', re: /무역|KOTRA|투자진흥/ },
+    { cat: '교통', tone: 'transit', re: /철도|코레일|도로|공항|항만|교통|버스|해운|우체국|물류|항공/ },
+    { cat: '농림', tone: 'etc', re: /농림|농촌|농업|축산|수산|해양|임업|식품/ },
+    { cat: '연구', tone: 'etc', re: /연구원|연구소|연구|개발원|시험원/ },
+    { cat: '금융', tone: 'fin', re: /금융|은행|보증|기금|예금|보험|연금|자산|투자|거래소|회계|조폐/ },
+    { cat: '에너지', tone: 'energy', re: /에너지|전력|한전|발전|가스|석유|석탄|원자력|난방/ },
+    { cat: '환경', tone: 'etc', re: /환경|공원|산림|녹지|생태|수자원|수도|기상/ },
+    { cat: '과학', tone: 'edu', re: /과학관|과학/ },
+    { cat: '방송', tone: 'etc', re: /방송통신|전파|방송/ },
+    { cat: '문화', tone: 'etc', re: /문화|예술|문학|체육|관광|레저|공연|도서관|박물관|미술관/ },
+    { cat: '안전', tone: 'etc', re: /안전|소방|경찰|재난/ },
+    { cat: '법률', tone: 'etc', re: /법률|법무|법원|검찰/ },
+    { cat: '행정', tone: 'etc', re: /시청|도청|구청|군청|위원회|행정|지방자치/ }
   ];
-  var ORG_SHORT_RULES = [
-    ['근로복지공단', '근복'], ['보훈복지의료공단', '보훈'], ['국민연금공단', '연금'], ['한국폴리텍대학', '폴리'],
-    ['한국철도공사', '철도'], ['한국서부발전', '서발'], ['한국조폐공사', '조폐'], ['한국노인인력개발원', '노인'],
-    ['대한무역투자진흥공사', '무역'], ['한전KPS', '한전'], ['국립공원공단', '공원'], ['대한석탄공사', '석탄'],
-    ['한국보건의료인국가시험원', '시험'], ['그랜드코리아레저', '레저'], ['예금보험공사', '예금'], ['한국수자원공사', '자원'],
-    ['대한적십자사', '적십'], ['국립암센터', '암센'], ['한국형사·법무정책연구원', '법무'], ['국립중앙의료원', '의료'],
-    ['제주대학교병원', '제주'], ['에너지경제연구원', '에경'], ['한국해양수산개발원', '해양'], ['국립대구청소년디딤센터', '디딤'],
-    ['한국방송통신전파진흥원', '전파'], ['대한법률구조공단', '법률'], ['국립광주과학관', '과학'], ['국립대구과학관', '과학'],
-    ['한국무역보험공사', '무보'], ['코레일테크', '코레'], ['한국자활복지개발원', '자활'], ['한국문학번역원', '문학'],
-    ['한국체육산업개발', '체육'], ['김포외국어고등학교', '김포']
-  ];
-  var ORG_REGION_RE = /^(서울특별시|서울시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도|제주도)/;
-  var ORG_CITY_RE = /^(서울|부산|대구|인천|광주|대전|울산|세종|수원|성남|분당|용인|고양|안산|안양|김포|화성|평택|파주|청주|전주|창원|제주|춘천|원주|천안|포항|구미|진주)/;
-  function orgShort(org) {
-    var raw = String(org || '').replace(/\(주\)|\(사\)|주식회사|재단법인|사단법인/g, ' ').replace(/\s+/g, ' ').trim();
-    for (var r = 0; r < ORG_SHORT_RULES.length; r++) if (raw.indexOf(ORG_SHORT_RULES[r][0]) !== -1) return ORG_SHORT_RULES[r][1];
-    var toks = raw.split(' ');
-    var w = toks[toks.length - 1] || raw;
-    if (/교육지원청$/.test(w)) {
-      var d = w.replace(ORG_REGION_RE, '').replace(/교육지원청$/, '');
-      return d.length >= 2 ? d.slice(0, 2) : '교육';
-    }
-    if (/교육청$/.test(w)) return '교육';
-    if (/(초등학교|중학교|고등학교|특수학교|학교|유치원)$/.test(w)) {
-      var sc = w.replace(/(?:대학교)?(?:사범대학)?(?:부속)?(?:초등학교|중학교|고등학교|특수학교|학교|유치원)$/, '');
-      sc = sc.replace(ORG_REGION_RE, '');
-      if (sc.length > 2) sc = sc.replace(ORG_CITY_RE, '');
-      sc = sc.replace(/여자$/, '');
-      if (sc.length >= 2) return sc.slice(0, 2);
-    }
-    var g = w.replace(/(?:지역본부|지청|출장소|사업소|연구원|연구소|시험원|개발원|진흥원|진흥공사|공사|공단|재단|협회|센터|위원회|본부|캠퍼스|대학교|대학|병원)$/, '');
-    g = g.replace(ORG_REGION_RE, '').replace(/^(한국|대한|국립)/, '');
-    if (g.length < 2) g = w;
-    return g.slice(0, 2);
-  }
-  function orgTone(org) {
+  function orgCategory(org) {
     var s = String(org || '');
-    for (var i = 0; i < ORG_COLOR_RULES.length; i++) if (ORG_COLOR_RULES[i].re.test(s)) return ORG_COLOR_RULES[i].cls;
-    return 'etc';
+    for (var i = 0; i < ORG_CAT_RULES.length; i++) if (ORG_CAT_RULES[i].re.test(s)) return ORG_CAT_RULES[i];
+    return { cat: '공공', tone: 'etc' };
   }
+  function orgShort(org) { return orgCategory(org).cat; }
+  function orgTone(org) { return orgCategory(org).tone; }
   function orgMarkHtml(org, size) {
     return '<span class="org-mark' + (size ? ' ' + size : '') + ' t-' + orgTone(org) + '" aria-hidden="true">' + esc(orgShort(org)) + '</span>';
   }
@@ -1930,6 +1911,8 @@
   }
 
   // ---------- 내 조건 ----------
+  // 필수/선택 칩 — 판정 규칙(judgeRules R1~R10)이 그 값을 실제로 쓰는지로만 나눈다.
+  function rqChip(kind) { return '<em class="rq-chip ' + (kind === '필수' ? 'req' : 'opt') + '">' + kind + '</em>'; }
   function renderProfile() {
     var el = $('screen-profile');
     var p = state.profile;
@@ -1954,35 +1937,40 @@
 
     // 기본
     h.push('<div class="sec"><h2>기본</h2><div class="sec-body">');
-    h.push('<div class="row2"><div class="field"><div class="flabel"><b>나이 (만)</b><span>연령·정년 판정</span></div>'
-      + '<input class="num-input" type="number" inputmode="numeric" min="15" max="80" step="1" data-field="age" value="' + esc(p.age) + '"></div>'
-      + '<div class="field"><div class="flabel"><b>경력 (년)</b><span>필수 경력 판정</span></div>'
-      + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" value="' + esc(p.experience_years) + '"></div></div>');
-    h.push('<div class="field"><div class="flabel"><b>성별</b><span>성별 제한 공고 판정</span></div><div class="seg">'
+    h.push('<div class="row2"><div class="field"><div class="flabel"><b>나이 (만)</b>' + rqChip('필수') + '</div>'
+      + '<input class="num-input" type="number" inputmode="numeric" min="15" max="80" step="1" data-field="age" placeholder="예: 36" value="' + esc(p.age == null ? '' : p.age) + '">'
+      + '<div class="fhint">비워두면 연령·정년 제한을 확인하지 않아요</div></div>'
+      + '<div class="field"><div class="flabel"><b>경력 (년)</b>' + rqChip('선택') + '</div>'
+      + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" placeholder="0" value="' + esc(p.experience_years) + '">'
+      + '<div class="fhint">비워두면 신입(0년) 기준으로 판정해요</div></div></div>');
+    h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('필수') + '</div><div class="seg">'
       + ['남성', '여성'].map(function (g) { return '<button type="button" class="' + (p.gender === g ? 'on' : '') + '" data-action="set-gender" data-val="' + g + '">' + g + '</button>'; }).join('')
-      + '</div></div>');
-    h.push('<div class="field"><div class="flabel"><b>최종 학력</b><span>요구 학력 판정 (학력무관은 자동 통과)</span></div>'
-      + '<select class="sel-input" data-field="education">' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select></div>');
+      + '</div><div class="fhint">비워두면 남성·여성 제한 모집단위는 모두 지원 불가로 판정돼요</div></div>');
+    h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('필수') + '</div>'
+      + '<select class="sel-input" data-field="education">' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
+      + '<div class="fhint">학력무관은 누구나 통과해요 · 비워두면 학력 요건이 있는 모집단위는 모두 지원 불가로 판정돼요</div></div>');
     h.push('</div></div>');
 
     // 지역
     h.push('<div class="sec"><h2>희망 지역</h2><div class="sec-body">');
-    h.push('<div class="field"><div class="flabel"><b>시·도</b><span>근무지가 전국이면 항상 통과</span></div>'
-      + '<select class="sel-input" data-field="region">' + REGION_OPTIONS.map(function (r) { return '<option value="' + r + '"' + (p.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></div>');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>지역 무관 (전국 지원)</b><span>켜면 모든 근무지 지역을 허용으로 판정합니다</span></div>'
+    h.push('<div class="field"><div class="flabel"><b>시·도</b>' + rqChip('필수') + '</div>'
+      + '<select class="sel-input" data-field="region">' + REGION_OPTIONS.map(function (r) { return '<option value="' + r + '"' + (p.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>'
+      + '<div class="fhint">전국 모집 단위는 지역과 관계없이 자동 노출돼요 · 비워두면 전국 단위를 뺀 공고는 모두 지원 불가로 판정돼요</div></div>');
+    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>지역 무관 (전국 지원)' + rqChip('선택') + '</b><span>켜면 지역과 관계없이 모든 모집단위를 판정해요</span></div>'
       + '<button type="button" class="switch' + (p.region_flexible ? ' on' : '') + '" data-action="toggle-region-flex" role="switch" aria-checked="' + (!!p.region_flexible) + '" aria-label="지역 무관"></button></div></div>');
     h.push('</div></div>');
 
     // 고용형태
-    h.push('<div class="sec"><h2>허용 고용형태 <small>복수 선택 · 이 목록 밖의 고용형태는 지원 불가로 판정</small></h2><div class="sec-body"><div class="emp-chips">');
+    h.push('<div class="sec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips">');
     EMP_FAMILIES.forEach(function (f) {
       var on = (p.employment_allowed || []).indexOf(f) !== -1;
       h.push('<button type="button" class="chip' + (on ? ' active' : '') + '" data-action="toggle-emp" data-val="' + f + '">' + f + '</button>');
     });
-    h.push('</div></div></div>');
+    h.push('</div><div class="fhint">고른 고용형태 밖의 모집단위는 지원 불가로 판정돼요 · 모두 해제하면 모든 모집단위가 지원 불가로 판정돼요</div></div></div>');
 
     // 자격증
-    h.push('<div class="sec"><h2>자격증 <small>Q-Net 표준 명칭 검색 선택형 · 자유 입력 없음</small></h2><div class="sec-body">');
+    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>Q-Net 표준 명칭 검색 선택형 · 자유 입력 없음</small></h2><div class="sec-body">');
+    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">비워두면 \'보유 없음\'으로 보고, 필수 자격증이 있는 모집단위는 지원 불가로 판정돼요</div>');
     h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 특수교사, 전기기능사)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
     h.push('<div class="cert-results" id="certResults" hidden></div>');
     h.push('<div class="held-list" id="heldList">');
@@ -1992,7 +1980,7 @@
       });
     }
     h.push('</div>');
-    if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다 — 필수 자격증이 있는 단위는 지원 불가로 판정됩니다.</div>');
+    if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
     h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종에서 골라요(Q-Net 국가기술자격 · 전문면허 · 운전면허 · 특수교사 교원자격 10종). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
     h.push('</div></div>');
 
@@ -2001,9 +1989,9 @@
 
     // 기타 자격
     h.push('<div class="sec"><h2>기타 자격·우대</h2><div class="sec-body">');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>장애인</b><span>장애인 제한경쟁 공고 통과 여부</span></div>'
+    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>장애인' + rqChip('선택') + '</b><span>비워두면 \'해당 없음\'으로 보고 장애인 제한경쟁 단위는 지원 불가로 판정돼요</span></div>'
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.disability === '없음' ? 'on' : '') + '" data-action="set-disability" data-val="없음">없음</button><button type="button" class="' + (p.disability === '있음' ? 'on' : '') + '" data-action="set-disability" data-val="있음">있음</button></div></div></div>');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>보훈 취업지원대상자</b><span>보훈 제한경쟁 공고 통과 여부</span></div>'
+    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>보훈 취업지원대상자' + rqChip('선택') + '</b><span>비워두면 \'아님\'으로 보고 보훈 제한경쟁 단위는 지원 불가로 판정돼요</span></div>'
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
@@ -2250,7 +2238,7 @@
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 연결 예정.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
     h.push('<li>근무조건은 공고문 원문에서 자동으로 뽑은 내용이라 누락·오탐이 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
-    h.push('<li>지역 표기가 이형(충청·경상북도·김해·지방 등)인 단위는 희망지역 매칭이 보수적으로 불일치 처리됩니다. 「지역 무관」으로 확인하세요.</li>');
+    h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
     h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
     h.push('</ul>');
     h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="sheet-close">닫기</button></div>');
@@ -2569,8 +2557,8 @@
     }
     if (!t.dataset.field) return;
     var f = t.dataset.field;
-    if (f === 'age') state.profile.age = clampInt(t.value, 15, 80, state.profile.age);
-    else if (f === 'experience_years') state.profile.experience_years = clampInt(t.value, 0, 60, state.profile.experience_years);
+    if (f === 'age') state.profile.age = String(t.value).trim() === '' ? null : clampInt(t.value, 15, 80, state.profile.age == null ? 45 : state.profile.age);
+    else if (f === 'experience_years') state.profile.experience_years = String(t.value).trim() === '' ? 0 : clampInt(t.value, 0, 60, state.profile.experience_years);
     else if (f === 'education') state.profile.education = EDUS.indexOf(t.value) !== -1 ? t.value : state.profile.education;
     else if (f === 'region') state.profile.region = REGION_OPTIONS.indexOf(t.value) !== -1 ? t.value : state.profile.region;
     markCustom();
