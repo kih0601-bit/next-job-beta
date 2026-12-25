@@ -442,8 +442,72 @@
     return L.join('\n');
   }
 
+  // ---------- 스펙업 추천 (v7) ----------
+  // 자격증 1개를 더 땄을 때 기존 '지원 불가' → '지원 가능'(또는 '조건부')로 새로 바뀌는
+  // 모집단위를 실데이터(unit.attrs · judgeUnit)로 즉석 계산한다. 가짜 숫자·하드코딩 추천 0건.
+  // - 후보는 자격증 사전(certs)의 표준 명칭만 쓰고, 판정은 홈과 같은 judgeUnit을 그대로 재실행한다.
+  // - 전문면허직 배제: 사전 group '전문면허' 자격증은 후보에서 빼고, 단위도 기본 표시 집합만 센다.
+  // - opts.isShown(unit)으로 집계 대상을 정한다. 기본값은 홈 기본 표시(license_flag==='NONE')라
+  //   '+N곳'이 홈의 '지원 가능' 카운트 증가분과 정확히 같다.
+  function profileWithLicense(profile, name) {
+    var p = {}, k;
+    for (k in profile) if (Object.prototype.hasOwnProperty.call(profile, k)) p[k] = profile[k];
+    p.licenses = (profile.licenses || []).concat([name]);
+    return p;
+  }
+  function specupCompute(units, certs, profile, opts) {
+    opts = opts || {};
+    var isShown = typeof opts.isShown === 'function' ? opts.isShown : function (u) { return u.license_flag === 'NONE'; };
+    var curReject = [], i, j;
+    for (i = 0; i < (units || []).length; i++) {
+      var u = units[i];
+      if (!isShown(u)) continue;
+      var req = (u.attrs && u.attrs.licenses_required) || [];
+      if (!req.length) continue;              // 면허 요건이 없으면 자격증 추가로 판정이 바뀌지 않는다
+      if (judgeUnit(u, profile).status !== REJECT) continue;
+      curReject.push(u);
+    }
+    if (!curReject.length) return { total: 0, items: [] };
+    var held = profile.licenses || [];
+    var out = [];
+    var list = (certs || []).filter(function (c) { return c && c.name; });
+    for (i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (c.group === '전문면허') continue;   // 전문면허직 배제 원칙
+      if (held.indexOf(c.name) !== -1) continue;   // 이미 똑같은 명칭으로 보유
+      // 이미 보유한 자격증이 요건을 충족하는 단위는 현재 판정이 REJECT가 아니라 curReject에 없으므로,
+      // 시뮬레이션 자체가 '새로 열리는 단위 0건'이면 자동으로 후보에서 빠진다(과거 보유분과의 중복 추천 방지).
+      var np = profileWithLicense(profile, c.name);
+      var opened = [];
+      for (j = 0; j < curReject.length; j++) {
+        var after = judgeUnit(curReject[j], np);
+        if (after.status === AVAILABLE || after.status === CONDITIONAL) opened.push({ key: curReject[j].key, status: after.status });
+      }
+      if (!opened.length) continue;
+      out.push({ name: c.name, group: c.group || '', count: opened.length, opened: opened });
+    }
+    // 연 곳 많은 순 → 짧은 명칭 순 → 사전 순
+    out.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.name.length !== b.name.length) return a.name.length - b.name.length;
+      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    });
+    // 같은 모집단위 집합을 여는 중복 후보(예: '운전면허' vs '1종 대형 운전면허')는 한 번만
+    var seen = {}, dedup = [];
+    for (i = 0; i < out.length; i++) {
+      var it = out[i];
+      var sig = it.opened.map(function (x) { return x.key; }).sort().join('|');
+      if (seen[sig]) continue;
+      seen[sig] = 1;
+      it.sig = sig;
+      dedup.push(it);
+    }
+    return { total: dedup.length, items: dedup };
+  }
+
   var Core = {
     AVAILABLE: AVAILABLE, CONDITIONAL: CONDITIONAL, REJECT: REJECT, HOLD: HOLD,
+    specupCompute: specupCompute,
     LICENSE_GUARD_MESSAGE: LICENSE_GUARD_MESSAGE, EDU_ORDER: EDU_ORDER, EDUS: EDUS,
     REGION_OPTIONS: REGION_OPTIONS, EMP_FAMILIES: EMP_FAMILIES,
     verdictTone: verdictTone, verdictShort: verdictShort,
@@ -598,6 +662,7 @@
     statuses: loadStatuses(),
     verdicts: {},
     certQuery: '',
+    openSpecup: {},   // 스펙업 추천 '열리는 공고 보기' 펼침 상태
     feedback: null,     // { key: unitKey|null, memo: string, screenLabel: string }
     infoOpen: false
   };
@@ -786,6 +851,103 @@
     return '<span class="org-mark' + (size ? ' ' + size : '') + ' t-' + orgTone(org) + '" aria-hidden="true">' + esc(orgShort(org)) + '</span>';
   }
 
+  // ---------- 스펙업 추천 (v7 · 실데이터 즉석 계산 + 메모 캐시) ----------
+  var SPECUP_LIMIT = 5;
+  var specupMemo = { key: null, res: null };
+  function specupVisible(u) {
+    return u.license_flag === 'NONE' || !!state.settings.showExcluded || !!state.openExcludedLocal[u.pid];
+  }
+  function specupResult() {
+    if (!state.profileSet) return { total: 0, items: [] };
+    var p = state.profile;
+    var key = JSON.stringify([p.age, p.gender, p.education, p.region, !!p.region_flexible, p.employment_allowed, p.licenses, p.experience_years, p.disability, p.veteran, p.major, !!state.settings.showExcluded, Object.keys(state.openExcludedLocal).sort()]);
+    if (specupMemo.key === key && specupMemo.res) return specupMemo.res;
+    var res = specupCompute(UNITS.map(function (r) { return r.unit; }), CERTS, p, { isShown: specupVisible });
+    specupMemo.key = key;
+    specupMemo.res = res;
+    return res;
+  }
+  function specupTop() {
+    var r = specupResult();
+    return r.items.length ? r.items[0] : null;
+  }
+  function specupUnitRows(item) {
+    var rows = item.opened.map(function (o) {
+      var rec = UNIT_BY_KEY[o.key];
+      if (!rec) return null;
+      return { key: o.key, org: rec.posting.org, unitName: rec.unit.name, status: o.status, deadline: (rec.posting.deadline && rec.posting.deadline.date) || '' };
+    }).filter(Boolean);
+    rows.sort(function (a, b) {
+      var da = a.deadline || '9999-12-31', db = b.deadline || '9999-12-31';
+      if (da !== db) return da < db ? -1 : 1;
+      return a.key < b.key ? -1 : 1;
+    });
+    return rows;
+  }
+  // 스펙업 후보 1개 행 (내 조건 탭 카드 · 홈 스트립 바텀시트 공용)
+  function specupRowHtml(item, today, opts) {
+    opts = opts || {};
+    var rows = specupUnitRows(item);
+    var open = opts.forceOpen === true || (opts.forceOpen !== false && !!state.openSpecup[item.name]);
+    var h = [];
+    h.push('<div class="specup-item" data-specup="' + esc(item.name) + '">');
+    h.push('<div class="sp-head">');
+    h.push('<div class="sp-titles"><span class="sp-name">' + esc(item.name) + '</span>' + (item.group && item.group !== item.name ? '<span class="sp-group">' + esc(item.group) + '</span>' : '') + '</div>');
+    h.push('<span class="sp-badge">+' + item.count + '곳 열림</span>');
+    if (!opts.noAdd) h.push('<button type="button" class="sp-add" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">자격증에 추가</button>');
+    h.push('</div>');
+    if (!opts.noToggle) {
+      h.push('<div class="sp-sub"><button type="button" class="sp-toggle" data-action="specup-toggle" data-name="' + esc(item.name) + '" aria-expanded="' + (open ? 'true' : 'false') + '">열리는 공고 보기 ' + (open ? '▴ 접기' : '▾') + '</button></div>');
+    }
+    if (open) {
+      h.push('<div class="sp-open">');
+      rows.forEach(function (x) {
+        h.push('<div class="sp-unit"><span class="u-org">' + esc(x.org) + '</span><span class="u-name">' + esc(x.unitName) + '</span>'
+          + '<span class="badge st-' + verdictTone(x.status) + '">' + esc(verdictShort(x.status)) + '</span>' + ddayHtml(x.deadline, today) + '</div>');
+      });
+      if (!rows.length) h.push('<div class="sp-unit none">열리는 모집단위를 찾지 못했어요</div>');
+      h.push('</div>');
+    }
+    h.push('</div>');
+    return h.join('');
+  }
+  function specupHintText() { return '내 조건을 설정하면 따면 유리한 자격증을 찾아드려요'; }
+  function specupSectionHtml(today) {
+    var h = [];
+    h.push('<div class="sec specup-sec" id="specupSec"><h2>스펙업 추천 <small>자격증 1개 추가 → 새로 지원 가능해지는 단위</small></h2><div class="sec-body">');
+    if (!state.profileSet) {
+      h.push('<div class="specup-empty">' + esc(specupHintText()) + '.</div>');
+      h.push('</div></div>');
+      return h.join('');
+    }
+    var res = specupResult();
+    if (!res.items.length) {
+      h.push('<div class="specup-empty" id="specupEmpty">현재 스냅샷(' + esc(META.counts.postings) + '공고)에서는 자격증 1개 추가로 새로 열리는 단위가 없어요.</div>');
+    } else {
+      h.push('<div class="specup-list">');
+      res.items.slice(0, SPECUP_LIMIT).forEach(function (it) { h.push(specupRowHtml(it, today)); });
+      h.push('</div>');
+    }
+    var shownTotal = countsForShown().total;
+    h.push('<div class="specup-foot">2026-12-25 스냅샷 ' + esc(META.counts.postings) + '공고 · 현재 표시 단위 ' + shownTotal + '개 기준 즉석 계산 · 전문면허 자격증·전문면허직 ' + esc(META.counts.pro_license_units) + '·면허 확인 필요 ' + esc(META.counts.check_required_units) + '단위는 기본 목록에서 숨겨져 있어 제외'
+      + (res.total > SPECUP_LIMIT ? ' · 상위 ' + SPECUP_LIMIT + '개 표시(총 ' + res.total + '개)' : '') + '</div>');
+    h.push('</div></div>');
+    return h.join('');
+  }
+  function specupSheetHtml(name) {
+    var res = specupResult();
+    var item = null;
+    for (var i = 0; i < res.items.length; i++) if (res.items[i].name === name) item = res.items[i];
+    if (!item) return '';
+    var today = todayStr();
+    var h = [];
+    h.push('<h2 id="sheetTitle">스펙업 · ' + esc(item.name) + '</h2>');
+    h.push('<p class="sheet-sub">' + esc(item.name) + ' 자격증 1개를 추가하면 기존에 지원 불가였던 모집단위 <b>' + item.count + '곳</b>이 새로 지원 가능해져요. 홈과 같은 로컬 규칙으로 이 스냅샷에서 즉석 계산한 결과예요.</p>');
+    h.push(specupRowHtml(item, today, { forceOpen: true, noAdd: true, noToggle: true }));
+    h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">' + esc(item.name) + ' 자격증에 추가</button><button type="button" class="act-btn" data-action="specup-goto-profile">전체 추천 보기</button></div>');
+    return h.join('');
+  }
+
   // ---------- 홈 ----------
   function renderHome() {
     var el = $('screen-home');
@@ -809,6 +971,8 @@
     if (!isSet) {
       // 첫 방문: 조건 미설정 → 43공고 전체를 최신 공고순으로
       h.push('<button type="button" class="setup-card" data-action="goto-profile"><span class="sc-text">맞는 공고만 보려면</span><b class="sc-go">내 조건 설정하기 →</b></button>');
+      // 스펙업: 조건 미설정 상태에서는 가짜 프로필 추천 대신 조용한 1줄 링크만
+      h.push('<button type="button" class="specup-hint" data-action="goto-profile">' + esc(specupHintText()) + ' <span aria-hidden="true">▸</span></button>');
     } else {
       h.push('<div class="summary">');
       [['avail', '지원 가능', c.avail], ['cond', '조건부', c.cond], ['reject', '불가', c.reject], ['hold', '보류', c.hold]].forEach(function (x) {
@@ -817,6 +981,14 @@
       });
       h.push('</div>');
       h.push('<div class="summary-note"><span>내 조건 · ' + esc(profileSummaryShort(state.profile)) + '</span><button type="button" class="link-btn" data-action="goto-profile">조건 바꾸기</button></div>');
+      // 스펙업 1줄 스트립 — 1개 이상 열리는 자격증이 있을 때만
+      var spTop = specupTop();
+      if (spTop) {
+        h.push('<button type="button" class="specup-strip" data-action="specup-open" data-name="' + esc(spTop.name) + '">'
+          + '<span class="ss-k">스펙업</span><span class="ss-dot" aria-hidden="true">·</span>'
+          + '<span class="ss-v"><b>' + esc(spTop.name) + '</b> 따면 <b class="ss-n">+' + spTop.count + '곳</b> 더 열려요</span>'
+          + '<span class="ss-arrow" aria-hidden="true">▸</span></button>');
+      }
     }
 
     var spCerts = isSet ? specialSelectedCerts(state.profile) : [];
@@ -1824,6 +1996,9 @@
     h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종에서 골라요(Q-Net 국가기술자격 · 전문면허 · 운전면허 · 특수교사 교원자격 10종). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
     h.push('</div></div>');
 
+    // 스펙업 추천 (v7)
+    h.push(specupSectionHtml(todayStr()));
+
     // 기타 자격
     h.push('<div class="sec"><h2>기타 자격·우대</h2><div class="sec-body">');
     h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>장애인</b><span>장애인 제한경쟁 공고 통과 여부</span></div>'
@@ -2297,6 +2472,35 @@
       setUnitStatus(key, null); showToast('표시 해제'); render();
     }
     else if (action === 'open-info') openInfoSheet();
+    else if (action === 'specup-open') {
+      var spHtml = specupSheetHtml(el.dataset.name);
+      if (spHtml) openSheet(spHtml);
+    }
+    else if (action === 'specup-toggle') {
+      var spName = el.dataset.name;
+      if (state.openSpecup[spName]) delete state.openSpecup[spName]; else state.openSpecup[spName] = 1;
+      render();
+    }
+    else if (action === 'specup-add') {
+      var addName = el.dataset.name;
+      if (addName && state.profile.licenses.indexOf(addName) === -1) {
+        state.profile.licenses.push(addName);
+        markCustom();
+        state.certQuery = '';
+        saveProfile();
+        if (!$('sheetBackdrop').hidden) closeSheet();
+        render();
+        showToast(addName + ' 추가 · 지원 가능 +' + (el.dataset.n || '0') + '곳');
+      }
+    }
+    else if (action === 'specup-goto-profile') {
+      closeSheet();
+      goTab('profile');
+      var spSec = $('specupSec');
+      if (spSec && spSec.scrollIntoView) {
+        try { spSec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e2) { spSec.scrollIntoView(); }
+      }
+    }
     else if (action === 'feedback-here') openFeedback(key || null);
     else if (action === 'sheet-close') closeSheet();
     else if (action === 'fb-copy') {

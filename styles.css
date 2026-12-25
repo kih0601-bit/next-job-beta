@@ -712,9 +712,65 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .nara-empty{margin-top:6px;}
 .nara-foot{padding:10px 16px 2px; font-size:10.5px; color:var(--muted); line-height:1.5;}
 
+/* ---------- 스펙업 추천 (v7 · 덜어내기 미감: 흰 바탕·1px 선·파랑 라벨만) ---------- */
+.specup-hint{
+  display:block; width:calc(100% - 28px); margin:4px 14px 0; padding:6px 4px 2px; border:0; background:none;
+  text-align:left; font-size:12px; font-weight:700; color:var(--blue); line-height:1.4; word-break:keep-all;
+}
+.specup-hint span{font-size:11px; opacity:.8;}
+.specup-strip{
+  width:calc(100% - 28px); margin:8px 14px 0; display:flex; align-items:center; gap:5px;
+  padding:10px 12px; border-radius:14px; border:1px solid var(--line); background:var(--white);
+  text-align:left; font-size:12.5px; color:var(--sub); line-height:1.35;
+  transition:border-color 180ms ease, background-color 180ms ease;
+}
+.specup-strip:active{background:#FAFBFC;}
+.specup-strip .ss-k{flex:none; font-size:11px; font-weight:800; color:var(--blue); letter-spacing:-0.01em;}
+.specup-strip .ss-dot{flex:none; color:#C3C9D1;}
+.specup-strip .ss-v{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.specup-strip .ss-v b{font-weight:800; color:var(--ink);}
+.specup-strip .ss-v b.ss-n{color:var(--green); font-variant-numeric:tabular-nums;}
+.specup-strip .ss-arrow{flex:none; color:#9AA3AE; font-size:12px;}
+.specup-sec .sec-body{margin-top:6px;}
+.specup-item{border-top:1px solid var(--line-soft); padding:10px 0 8px;}
+.specup-item:first-child{border-top:0; padding-top:2px;}
+.specup-item:last-child{padding-bottom:0;}
+.sp-head{display:flex; align-items:center; gap:6px; min-width:0;}
+.sp-titles{flex:1; min-width:0; display:flex; align-items:baseline; gap:5px; flex-wrap:wrap;}
+.sp-name{font-size:13.5px; font-weight:800; letter-spacing:-0.02em; color:var(--ink); line-height:1.3;}
+.sp-group{font-size:10.5px; font-weight:600; color:var(--faint); white-space:nowrap;}
+.sp-badge{
+  flex:none; display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:8px;
+  background:var(--green-soft); color:var(--green); font-size:11.5px; font-weight:800; letter-spacing:-0.01em;
+  white-space:nowrap; font-variant-numeric:tabular-nums;
+}
+.sp-add{
+  flex:none; height:30px; padding:0 10px; border-radius:9px; border:1px solid var(--blue); background:var(--blue); color:#fff;
+  font-size:11.5px; font-weight:800; letter-spacing:-0.01em; white-space:nowrap;
+  transition:opacity 150ms ease;
+}
+.sp-add:active{opacity:.86;}
+.sp-sub{display:flex; align-items:center; margin-top:2px;}
+.sp-toggle{border:0; background:none; padding:3px 0; font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap;}
+.sp-open{
+  margin-top:5px; border-radius:12px; background:#F7F8FA; border:1px solid var(--line-soft); padding:0 10px;
+  animation:njCardOpen 200ms cubic-bezier(0.22,1,0.36,1);
+}
+.sp-unit{display:flex; align-items:center; gap:6px; padding:8px 0; border-top:1px solid var(--line-soft); min-width:0;}
+.sp-unit:first-child{border-top:0;}
+.sp-unit.none{font-size:11.5px; color:var(--muted);}
+.sp-unit .u-org{flex:0 1 auto; min-width:0; max-width:44%; font-size:11.5px; font-weight:700; color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.sp-unit .u-name{flex:1; min-width:0; font-size:12px; font-weight:700; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.sp-unit .badge{height:20px; padding:0 6px; font-size:10.5px; border-radius:6px;}
+.sp-unit .dday{height:20px; padding:0 6px; font-size:10.5px; border-radius:6px;}
+.specup-empty{font-size:12px; color:var(--muted); line-height:1.5; word-break:keep-all;}
+.specup-foot{margin-top:9px; padding-top:8px; border-top:1px solid var(--line-soft); font-size:10.5px; color:var(--muted); line-height:1.5; word-break:keep-all;}
+
 /* ---------- 접근성: 모션 줄이기 ---------- */
 @media (prefers-reduced-motion: reduce){
   *, *::before, *::after{animation:none !important; transition:none !important; scroll-behavior:auto !important;}
   .screen.active, .pcard-body, .day-panel, .orig-body, .planner-body.switch-in{animation:none !important;}
   .tab-pill, .tab, .tab svg, .chev, .subtab button, .chip, .sum-cell, .cal-cell{transition:none !important;}
+  .specup-strip, .sp-add{transition:none !important;}
+  .sp-open{animation:none !important;}
 }
