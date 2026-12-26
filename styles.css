@@ -713,25 +713,45 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .nara-empty{margin-top:6px;}
 .nara-foot{padding:10px 16px 2px; font-size:10.5px; color:var(--muted); line-height:1.5;}
 
-/* ---------- 스펙업 추천 (v7 · 덜어내기 미감: 흰 바탕·1px 선·파랑 라벨만) ---------- */
-.specup-hint{
-  display:block; width:calc(100% - 28px); margin:4px 14px 0; padding:6px 4px 2px; border:0; background:none;
-  text-align:left; font-size:12px; font-weight:700; color:var(--blue); line-height:1.4; word-break:keep-all;
+/* ---------- 홈 스펙업 강조 카드 (v8 · 4탭 유지 · 90-8-2: 소프트 블루 틴트 + 1px 선 + 볼드 숫자) ---------- */
+.specup-card{
+  margin:10px 14px 0; padding:11px 13px 12px; border-radius:18px;
+  background:var(--blue-soft); border:1px solid var(--blue-line);
+  box-shadow:0 12px 26px -24px rgba(27,100,218,.6);
 }
-.specup-hint span{font-size:11px; opacity:.8;}
-.specup-strip{
-  width:calc(100% - 28px); margin:8px 14px 0; display:flex; align-items:center; gap:5px;
-  padding:10px 12px; border-radius:14px; border:1px solid var(--line); background:var(--white);
-  text-align:left; font-size:12.5px; color:var(--sub); line-height:1.35;
-  transition:border-color 180ms ease, background-color 180ms ease;
+.spc-top{display:flex; align-items:center; gap:6px; min-width:0;}
+.spc-badge{
+  flex:none; display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:8px;
+  background:var(--blue); color:#fff; font-size:11px; font-weight:800; letter-spacing:-0.01em; line-height:1;
 }
-.specup-strip:active{background:#FAFBFC;}
-.specup-strip .ss-k{flex:none; font-size:11px; font-weight:800; color:var(--blue); letter-spacing:-0.01em;}
-.specup-strip .ss-dot{flex:none; color:#C3C9D1;}
-.specup-strip .ss-v{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-.specup-strip .ss-v b{font-weight:800; color:var(--ink);}
-.specup-strip .ss-v b.ss-n{color:var(--green); font-variant-numeric:tabular-nums;}
-.specup-strip .ss-arrow{flex:none; color:#9AA3AE; font-size:12px;}
+.spc-head{margin-top:7px; font-size:16.5px; font-weight:800; letter-spacing:-0.03em; line-height:1.32; color:var(--ink); word-break:keep-all;}
+.spc-head .spc-lic{font-weight:800;}
+.spc-head .spc-n{
+  display:inline-block; font-size:22px; font-weight:800; letter-spacing:-0.04em; line-height:1.05; color:var(--green);
+  font-variant-numeric:tabular-nums; vertical-align:-1px;
+}
+.spc-sub{margin-top:5px; font-size:11.5px; font-weight:600; color:#3F5C8F; line-height:1.45; word-break:keep-all;}
+.spc-chips{display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;}
+.spc-chip{
+  display:inline-flex; align-items:center; gap:4px; max-width:100%; height:30px; padding:0 10px; border-radius:999px;
+  border:1px solid var(--blue-line); background:var(--white); color:var(--sub);
+  font-size:12px; font-weight:700; letter-spacing:-0.01em; white-space:nowrap;
+  transition:border-color 150ms ease, background-color 150ms ease;
+}
+.spc-chip b{color:var(--blue); font-weight:800; font-variant-numeric:tabular-nums;}
+.spc-chip.top{border-color:var(--blue); color:var(--ink);}
+.spc-chip:active{background:#F7FAFF;}
+.spc-cta{
+  width:100%; height:40px; margin-top:9px; border-radius:12px; border:1px solid var(--blue); background:var(--blue); color:#fff;
+  display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  font-size:13px; font-weight:800; letter-spacing:-0.02em; white-space:nowrap;
+  transition:background-color 150ms ease;
+}
+.spc-cta:active{background:#1552B8;}
+.spc-cta .spc-arrow{font-size:11px; opacity:.9;}
+.specup-card-zero{background:var(--white); border-color:var(--line); box-shadow:none;}
+.specup-card-zero .spc-badge{background:var(--blue-soft); color:var(--blue); border:1px solid var(--blue-line);}
+.spc-zero{margin-top:7px; font-size:12.5px; font-weight:600; color:var(--sub); line-height:1.45; word-break:keep-all;}
 .specup-sec .sec-body{margin-top:6px;}
 .specup-item{border-top:1px solid var(--line-soft); padding:10px 0 8px;}
 .specup-item:first-child{border-top:0; padding-top:2px;}
@@ -784,6 +804,6 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
   *, *::before, *::after{animation:none !important; transition:none !important; scroll-behavior:auto !important;}
   .screen.active, .pcard-body, .day-panel, .orig-body, .planner-body.switch-in{animation:none !important;}
   .tab-pill, .tab, .tab svg, .chev, .subtab button, .chip, .sum-cell, .cal-cell{transition:none !important;}
-  .specup-strip, .sp-add{transition:none !important;}
+  .specup-card, .spc-cta, .spc-chip, .sp-add{transition:none !important;}
   .sp-open{animation:none !important;}
 }

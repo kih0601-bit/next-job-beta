@@ -848,10 +848,6 @@
     specupMemo.res = res;
     return res;
   }
-  function specupTop() {
-    var r = specupResult();
-    return r.items.length ? r.items[0] : null;
-  }
   function specupUnitRows(item) {
     var rows = item.opened.map(function (o) {
       var rec = UNIT_BY_KEY[o.key];
@@ -928,6 +924,46 @@
     h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">' + esc(item.name) + ' 자격증에 추가</button><button type="button" class="act-btn" data-action="specup-goto-profile">전체 추천 보기</button></div>');
     return h.join('');
   }
+  // ---------- 홈 스펙업 강조 카드 (v8 · 4탭 유지) ----------
+  // v7 의 얇은 1줄 스트립/링크를 대신하는 홈 상단 강조 카드. 데이터는 내 조건 탭의 스펙업 추천·시트와
+  // 완전히 같은 specupResult() 한 곳에서만 가져온다(가짜 "+N곳" 숫자 0).
+  function specupHeroHtml() {
+    var postings = META.counts.postings;
+    var h = [];
+    if (!state.profileSet) {
+      // ① 조건 미설정(첫 방문자) — 가짜 숫자 없이 가치 안내 + 내 조건 CTA
+      h.push('<section class="specup-card specup-card-unset" id="specupHero" aria-label="스펙업">');
+      h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
+      h.push('<p class="spc-head">자격증 1개 더 따면 열리는 공고, 바로 찾아드려요</p>');
+      h.push('<p class="spc-sub">실측 ' + esc(postings) + '개 공고 기준으로 나에게 부족한 자격증과 추가되는 공고를 즉시 계산해요</p>');
+      h.push('<button type="button" class="spc-cta" data-action="goto-profile">내 조건 입력하기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
+      h.push('</section>');
+      return h.join('');
+    }
+    var res = specupResult();
+    if (!res.items.length) {
+      // ③ 조건 설정 · 0건 — 과장·은폐 없이 정직하게
+      h.push('<section class="specup-card specup-card-zero" id="specupHero" aria-label="스펙업">');
+      h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
+      h.push('<p class="spc-zero" id="specupHeroZero">현재 스냅샷(' + esc(postings) + '공고)에서는 자격증 1개 추가로 새로 열리는 단위가 없어요</p>');
+      h.push('</section>');
+      return h.join('');
+    }
+    // ② 조건 설정 · 후보 있음 — 1순위 자격증 + 실계산 +N곳 + 상위 최대 3개 칩 + 열리는 공고 보기
+    var top = res.items[0];
+    var chips = res.items.slice(0, 3);
+    h.push('<section class="specup-card" id="specupHero" aria-label="스펙업">');
+    h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
+    h.push('<p class="spc-head"><b class="spc-lic">' + esc(top.name) + '</b> 하나만 더 따면 <b class="spc-n">+' + top.count + '곳</b> 더 열려요</p>');
+    h.push('<div class="spc-chips" role="group" aria-label="스펙업 후보 자격증">');
+    chips.forEach(function (it, i) {
+      h.push('<button type="button" class="spc-chip' + (i === 0 ? ' top' : '') + '" data-action="specup-open" data-name="' + esc(it.name) + '">' + esc(it.name) + ' <b>+' + it.count + '곳</b></button>');
+    });
+    h.push('</div>');
+    h.push('<button type="button" class="spc-cta" data-action="specup-open" data-name="' + esc(top.name) + '">열리는 공고 보기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
+    h.push('</section>');
+    return h.join('');
+  }
 
   // ---------- 홈 ----------
   function renderHome() {
@@ -952,8 +988,8 @@
     if (!isSet) {
       // 첫 방문: 조건 미설정 → 43공고 전체를 최신 공고순으로
       h.push('<button type="button" class="setup-card" data-action="goto-profile"><span class="sc-text">맞는 공고만 보려면</span><b class="sc-go">내 조건 설정하기 →</b></button>');
-      // 스펙업: 조건 미설정 상태에서는 가짜 프로필 추천 대신 조용한 1줄 링크만
-      h.push('<button type="button" class="specup-hint" data-action="goto-profile">' + esc(specupHintText()) + ' <span aria-hidden="true">▸</span></button>');
+      // 스펙업 강조 카드 (v8 ①): 조건 미설정 — 가짜 "+N곳" 없이 안내 + 내 조건 CTA
+      h.push(specupHeroHtml());
     } else {
       h.push('<div class="summary">');
       [['avail', '지원 가능', c.avail], ['cond', '조건부', c.cond], ['reject', '불가', c.reject], ['hold', '보류', c.hold]].forEach(function (x) {
@@ -962,14 +998,8 @@
       });
       h.push('</div>');
       h.push('<div class="summary-note"><span>내 조건 · ' + esc(profileSummaryShort(state.profile)) + '</span><button type="button" class="link-btn" data-action="goto-profile">조건 바꾸기</button></div>');
-      // 스펙업 1줄 스트립 — 1개 이상 열리는 자격증이 있을 때만
-      var spTop = specupTop();
-      if (spTop) {
-        h.push('<button type="button" class="specup-strip" data-action="specup-open" data-name="' + esc(spTop.name) + '">'
-          + '<span class="ss-k">스펙업</span><span class="ss-dot" aria-hidden="true">·</span>'
-          + '<span class="ss-v"><b>' + esc(spTop.name) + '</b> 따면 <b class="ss-n">+' + spTop.count + '곳</b> 더 열려요</span>'
-          + '<span class="ss-arrow" aria-hidden="true">▸</span></button>');
-      }
+      // 스펙업 강조 카드 (v8 ②③): 후보 있으면 +N곳 강조, 0건이면 정직 안내
+      h.push(specupHeroHtml());
     }
 
     var spCerts = isSet ? specialSelectedCerts(state.profile) : [];
