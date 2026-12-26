@@ -603,7 +603,7 @@
     FEEDBACK_MEMO: 'njbeta.feedback.memo',
     SPLASH_SESSION: 'njbeta.splashSeen',
     ONBOARD: 'njbeta.onboarding.v1',
-    PRO_LICENSE: 'njbeta.showProLicense.v1'   // v8.2 전문면허직 포함 토글(기본 OFF · 홈/내 조건 단일 소스)
+    PRO_LICENSE: 'njbeta.showProLicense.v1'   // v8.2 전문면허직 포함 토글(기본 OFF) — v8.5부터 내 조건 탭 '전문면허직 공고 보기' 단일 스위치
   };
 
   function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
@@ -710,7 +710,7 @@
     profile: INITIAL_PROFILE.profile,
     profileSet: INITIAL_PROFILE.isSet,   // 첫 방문 = 조건 미설정(false)
     onboardingDone: lsGet(LS.ONBOARD) === '1',   // v8.1: 온보딩(선택 저장 또는 '먼저 둘러보기')을 마쳤으면 다시 안 띄운다
-    showProLicense: lsGet(LS.PRO_LICENSE) === '1',   // v8.2: 전문면허직 포함 토글(기본 OFF) — 홈/내 조건 단일 소스
+    showProLicense: lsGet(LS.PRO_LICENSE) === '1',   // v8.2: 전문면허직 포함 토글(기본 OFF) — v8.5: 내 조건 탭 '전문면허직 공고 보기' 단독 스위치
     settings: loadSettings(),
     statuses: loadStatuses(),
     verdicts: {},
@@ -996,12 +996,13 @@
     h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">' + esc(item.name) + ' 자격증에 추가</button><button type="button" class="act-btn" data-action="specup-goto-profile">전체 추천 보기</button></div>');
     return h.join('');
   }
-  // ---------- 홈 스펙업 카드 (v8.4 · 흰 카드 + SPEC UP 엠블럼 + 실측 자격증 칩 전용) ----------
+  // ---------- 홈 스펙업 카드 (v8.4 흰 카드 + SPEC UP 엠블럼 + 실측 자격증 칩 / v8.5 미설정은 한 줄 SPEC UP 스트립) ----------
   // v8.1 담백한 흰 카드 톤은 유지하고, 승인된 SPEC UP 엠블럼을 얹은 카드로 정리했다.
   //   · 상단: 엠블럼(specup-emblem.png) + '자격증 1개 더 따면' / '바로 열리는 공고가 더 생겨요' + '43공고 기준' 필
   //   · 구분선 아래: 실제 specupResult() 후보 자격증 칩만(가짜 자격증·공고 미리보기 줄 없음). 칩을 누르면
   //     그 자격증의 '열리는 공고' 바텀시트(specupSheetHtml)가 바로 열린다.
-  //   · 조건 미설정: 정직한 안내 1줄 + 설정 버튼 · 0건: 정직한 1줄(가짜 "+N곳" 숫자 0).
+  //   · 조건 미설정(v8.5): 큰 카드 대신 한 줄 .specup-slim 스트립(엠블럼 + 'SPEC UP · 자격증 1개 더 따면 열리는 공고 찾아보기')
+  //     — 공고 목록이 첫 화면 위로 올라오게 한다. 0건: 정직한 1줄(가짜 "+N곳" 숫자 0).
   // 데이터는 내 조건 탭의 스펙업 추천·시트와 완전히 같은 specupResult() 한 곳에서만 가져온다.
   function specupChipLabel(name) {
     // 칩에 보이는 짧은 이름만 줄인다('1종 대형 운전면허' → '1종 대형'). data-name·시트 제목·aria-label 은 전체 명칭 그대로.
@@ -1011,7 +1012,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.4" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.5" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -1022,14 +1023,12 @@
     var postings = META.counts.postings;
     var h = [];
     if (!state.profileSet) {
-      // ① 조건 미설정(먼저 둘러보기 후) — 가짜 숫자 없이 안내 1줄 + 설정 버튼
-      h.push('<section class="specup-card specup-card-unset" id="specupHero" aria-label="스펙업">');
-      h.push(specupHeroTopHtml(postings));
-      h.push('<div class="spc-unset-row">');
-      h.push('<p class="spc-unset-line" id="specupHeroHint">내 조건 입력하면 열리는 자격증을 찾아드려요</p>');
-      h.push('<button type="button" class="spc-cta" data-action="goto-profile">설정하기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
-      h.push('</div>');
-      h.push('</section>');
+      // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
+      h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.5" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
+      h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
+      h.push('</button>');
       return h.join('');
     }
     var res = specupResult();
@@ -1066,17 +1065,10 @@
     var c = countsForShown();
     var h = [];
 
-    // 아주 조용한 1줄 메타 — 상세 기준·한계는 '기준 보기' 시트 안에 그대로 보존
-    h.push('<div class="home-meta"><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
-
-    // v8.2 — 전문면허직 포함 토글(기본 OFF). 홈 상단 토글과 내 조건 탭 스위치는 같은 state.showProLicense 하나를 쓴다.
+    // v8.5 — 홈 대청소: '전문면허직 포함' 토글 카드는 내 조건 탭('전문면허직 공고 보기')으로 이동했다.
+    //               홈에는 토글이 없고, 켜져 있을 때만 안내 1줄(proOnNote)이 남는다.
     var proN = META.counts.pro_license_units;
-    h.push('<div class="pro-toggle-row">');
-    h.push('<button type="button" class="pro-toggle" id="proToggle" data-action="toggle-pro-license" role="switch" aria-checked="' + (state.showProLicense ? 'true' : 'false') + '" aria-label="전문면허직 포함">'
-      + '<span class="pt-text"><span class="pt-main"><b>전문면허직 포함</b> <span class="pt-count">(' + esc(proN) + ')</span></span>'
-      + '<span class="pt-hint">의사·약사·간호사 등 · 임의 판정 없이 원문 확인용</span></span>'
-      + '<span class="switch' + (state.showProLicense ? ' on' : '') + '" aria-hidden="true"></span></button>');
-    h.push('</div>');
+    h.push('<div class="home-meta"><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
     if (state.showProLicense) {
       h.push('<div class="pro-on-note" id="proOnNote">전문면허직 ' + esc(proN) + '단위는 지원 가능/불가를 임의 판정하지 않고 <b>' + esc(PRO_DASH) + '</b> 표시로만 보여 드려요. <b>' + esc(PRO_DASH_NOTE) + '</b> — 공고 카드 안 ‘' + esc(PRO_LINK_LABEL) + '’ 링크에서 원문을 확인해 주세요.</div>');
     }
@@ -1093,8 +1085,9 @@
 
     if (!isSet) {
       // 첫 방문: 조건 미설정 → 43공고 전체를 최신 공고순으로
-      h.push('<button type="button" class="setup-card" data-action="goto-profile"><span class="sc-text">맞는 공고만 보려면</span><b class="sc-go">내 조건 설정하기 →</b></button>');
-      // 스펙업 강조 카드 (v8 ①): 조건 미설정 — 가짜 "+N곳" 없이 안내 + 내 조건 CTA
+      // v8.5: 큰 설정 배너 대신 조용한 작은 알약 하나(조건 미설정일 때만 표시 · 조건 설정 후에는 숨김)
+      h.push('<div class="unset-pill-row"><button type="button" class="setup-pill" data-action="goto-profile" aria-label="내 조건 설정하고 맞는 공고만 보기">내 조건 설정<span class="sp-arrow" aria-hidden="true">›</span></button></div>');
+      // 스펙업 (v8.5 ①): 조건 미설정 — 한 줄 컴팩트 SPEC UP 스트립(공고 목록이 첫 화면 위로 올라온다)
       h.push(specupHeroHtml());
     } else {
       h.push('<div class="summary">');
@@ -1318,7 +1311,7 @@
         var hiddenPro = 0;
         for (var hi = 0; hi < p.units.length; hi++) if (isProUnit(p.units[hi]) && !state.openExcludedLocal[p.id]) hiddenPro++;
         h.push('<div class="hidden-note"><span>이 공고의 모집단위 ' + pc.total + '건은 모두 전문면허직·면허 확인 필요로 기본 목록에서 숨겨져 있습니다.'
-          + (hiddenPro ? ' 홈 상단 ‘전문면허직 포함’을 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
+          + (hiddenPro ? ' 내 조건 탭의 ‘전문면허직 공고 보기’를 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
           + '<button type="button" data-action="toggle-excluded" data-pid="' + esc(p.id) + '">제외 단위 보기</button></div>');
       }
 
@@ -1513,7 +1506,7 @@
     if (isProUnit(u)) {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '‘' + esc(PRO_DASH) + '’ 표시는 ' + esc(PRO_DASH_ARIA) + '라는 뜻이에요. 전문의 과목·임상경력 등 세부 요건이 많아 지원 가능 여부를 임의 판정하지 않고 원문 확인을 안내합니다. '
-        + '기본 목록에서는 숨겨지며, 홈 상단 “전문면허직 포함” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
+        + '기본 목록에서는 숨겨지며, 내 조건 탭의 “전문면허직 공고 보기” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
     } else if (u.license_flag === 'CHECK_REQUIRED') {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '기본 목록에서는 숨겨지며, 홈 공고 카드의 “제외 단위 보기”로 열어 볼 수 있습니다.</div></div></div>');
@@ -2176,7 +2169,7 @@
     }
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요(Q-Net 국가기술자격·기술사 · 운전면허 · 특수교사 교원자격 10종). 의사·약사·간호사·변호사 등 전문면허 ' + (CERTS.length - GENERAL_CERTS.length) + '종은 이 목록에 나오지 않아요(홈의 ‘전문면허직 포함’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
+    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요(Q-Net 국가기술자격·기술사 · 운전면허 · 특수교사 교원자격 10종). 의사·약사·간호사·변호사 등 전문면허 ' + (CERTS.length - GENERAL_CERTS.length) + '종은 이 목록에 나오지 않아요(아래 ‘전문면허직 공고 보기’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -2190,11 +2183,11 @@
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
-    // 표시 설정 — v8.2: 전문면허직 포함 토글(홈 상단 토글과 같은 state.showProLicense 단일 소스)
-    h.push('<div class="sec"><h2>표시 설정</h2><div class="sec-body">');
+    // 전문면허직 공고 보기 — v8.5: 홈 상단 토글을 내 조건 탭으로 이동(단일 스위치 · 기본 OFF · localStorage njbeta.showProLicense.v1)
+    h.push('<div class="sec pro-license-sec" id="proLicenseSec"><h2>전문면허직 공고 보기</h2><div class="sec-body">');
     h.push('<div class="toggle-row"><div class="t-text"><b>전문면허직 포함 (' + esc(META.counts.pro_license_units) + ')</b><span>의사·약사·간호사 등 — 임의 판정 없이 ‘' + esc(PRO_DASH) + '’(' + esc(PRO_DASH_ARIA) + ') 표시로만 보여요</span></div>'
-      + '<button type="button" class="switch' + (state.showProLicense ? ' on' : '') + '" data-action="toggle-pro-license" role="switch" aria-checked="' + (!!state.showProLicense) + '" aria-label="전문면허직 포함"></button></div>');
-    h.push('<div class="fhint" id="proToggleNote">의사·약사·간호사 등 전문면허직은 일반 자격증과 별도로 홈의 <b>전문면허직 포함</b> 토글에서 켜고 끌 수 있어요.</div>');
+      + '<button type="button" class="switch' + (state.showProLicense ? ' on' : '') + '" id="proToggle" data-action="toggle-pro-license" role="switch" aria-checked="' + (!!state.showProLicense) + '" aria-label="전문면허직 포함"></button></div>');
+    h.push('<div class="fhint" id="proToggleNote">켜면 홈 목록에 전문면허직 ' + esc(META.counts.pro_license_units) + '단위가 일반 자격증과 별도로 함께 표시돼요. 일반 자격증 검색·스펙업 추천에는 섞이지 않고, 지원 가능/불가 판정 없이 ‘' + esc(PRO_DASH) + '’로만 보여요.</div>');
     h.push('</div></div>');
 
     h.push('<div class="profile-foot"><button type="button" class="ghost-btn" data-action="profile-reset">조건 비우기</button><button type="button" class="ghost-btn go" data-action="goto-home">피드 보기 →</button></div>');
@@ -2524,7 +2517,7 @@
     h.push('</div>');
     h.push('<table class="eval-table">');
     h.push('<tr><th>수집 기준</th><td>2026-12-25 스냅샷 · ' + cn.postings + '공고 · ' + cn.units + '모집단위 (텍스트 공고문)</td></tr>');
-    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 홈 상단 ‘전문면허직 포함’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
+    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 내 조건 ‘전문면허직 공고 보기’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
     h.push('<tr><th>판정 정확도 (4가지 판정)</th><td>' + (ev.verdict_accuracy * 100).toFixed(2) + '% (' + ev.verdict_correct + '/' + ev.verdict_pairs + ')</td></tr>');
     h.push('<tr><th>모집단위 인식</th><td>F1 ' + (ev.unit_f1 * 100).toFixed(2) + '% (재현율 ' + (ev.unit_recall * 100).toFixed(2) + '% · 정밀도 ' + (ev.unit_precision * 100).toFixed(2) + '% · ' + ev.matched + '/' + ev.gt_units + ')</td></tr>');
     h.push('<tr><th>위험한 오판</th><td>지원 가능 오판 ' + ev.M2 + '건 · 불가→조건부 ' + ev.M3 + '건 · 양성 누락 ' + ev.M1 + '건</td></tr>');
@@ -2536,7 +2529,7 @@
     (META.honesty_notes || []).forEach(function (n) { h.push('<li>' + esc(n) + '</li>'); });
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 연결 예정.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
-    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 홈 상단 ‘전문면허직 포함’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
+    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 탭의 ‘전문면허직 공고 보기’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
     h.push('<li>근무조건은 공고문 원문에서 자동으로 뽑은 내용이라 누락·오탐이 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
     h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
     h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
@@ -2836,7 +2829,7 @@
     else if (action === 'set-disability') { markCustom(); state.profile.disability = el.dataset.val; saveProfile(); render(); }
     else if (action === 'set-veteran') { markCustom(); state.profile.veteran = el.dataset.val; saveProfile(); render(); }
     else if (action === 'toggle-pro-license') {
-      // v8.2 — 홈 상단 토글과 내 조건 탭 스위치가 같은 이 상태 하나만 바꾼다(단일 소스 · localStorage njbeta.showProLicense.v1)
+      // v8.5 — 내 조건 탭의 '전문면허직 공고 보기' 스위치가 이 상태 하나만 바꾼다(단일 소스 · localStorage njbeta.showProLicense.v1)
       state.showProLicense = !state.showProLicense;
       lsSet(LS.PRO_LICENSE, state.showProLicense ? '1' : '0');
       if (!state.showProLicense && state.filter === 'pro') state.filter = 'all';
