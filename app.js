@@ -15,7 +15,7 @@
   var CONDITIONAL = '조건부 지원 가능';
   var REJECT = '지원 불가';
   var HOLD = '판정 보류';
-  var LICENSE_GUARD_MESSAGE = 'R0: 원문에 법정 면허·자격 요건이 있으나 추출된 필수 조건에 면허·자격이 없어 판정 보류(원문 확인 필요)';
+  var LICENSE_GUARD_MESSAGE = 'R0: 원문에 법정 면허·자격 요건이 있으나 필수 조건에 면허·자격이 없어 판정 보류(원문 확인 필요)';
   // v8.2 — 전문면허직(PRO_LICENSE)은 일반 자격증·스펙업과 완전히 분리한다.
   // v8.3 — 개별 행에는 반복 문구·배지·링크를 두지 않고 중립 대시 '—'만(임의 판정 금지).
   //        안내는 공고 카드 펼침 상단 .pro-note 한 곳에 한 번 + '원문 보기 ↗' 링크 1개만 둔다.
@@ -28,7 +28,8 @@
   function isProUnit(u) { return !!u && u.license_flag === 'PRO_LICENSE'; }
   // v8.5.1 — 근무조건 보기: 빈 칸은 반복 문구 대신 중립 대시 '—' 1개(.pro-dash 재사용), 안내는 상자 상단에 1회만.
   var WC_DASH_ARIA = '원문 공고 확인 필요';
-  var WC_HEAD_NOTE = '공고문 자동 추출 · ' + PRO_DASH + ' 표시는 원문 확인 필요';
+  // v8.5.3 — '공고문 자동 추출' 같은 기계적 문구를 빼고 '— 표시는 원문 확인 필요'만 둔다.
+  var WC_HEAD_NOTE = PRO_DASH + ' 표시는 원문 확인 필요';
   // 원문에서 뽑은 줄머리에 이미 글머리 기호(• ※ ○ □ ❍ ▢ ◦ * · - ㅇ 등)가 붙어 있어 CSS 점과 겹친다.
   // 표시할 때만 줄머리 기호를 떼어 낸다 — 저장 데이터·숫자는 절대 바꾸지 않는다.
   var WC_BULLET_RE = /^[\s·•○□※\-*❍▢◦❑▪⁃ㆍ･∙‧․⚪∘〇Ÿ]+/;
@@ -417,6 +418,11 @@
     if (status === HOLD) return '보류';
     return '불가';
   }
+  // v8.5.3 — 판정 요약 줄: 라벨은 굵게(<b>), 근거는 괄호로 묶어 라벨에 속한 근거임을 분명히 한다.
+  //   예) <b>가능</b> (대구 근무지 일치 · 학력 무관 · 경력 무관) · <b>불가</b> (고용형태 조건 제외 · 기간제)
+  function easySummaryHtml(status, reason) {
+    return '<b>' + esc(easyShortLabel(status)) + '</b> (' + esc(reason || '') + ')';
+  }
 
   // ---------- 날짜 ----------
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -620,7 +626,7 @@
     REGION_OPTIONS: REGION_OPTIONS, EMP_FAMILIES: EMP_FAMILIES,
     verdictTone: verdictTone, verdictShort: verdictShort,
     eduRank: eduRank, licNorm: licNorm, licenseMatch: licenseMatch, judgeUnit: judgeUnit,
-    cleanLicenseLabel: cleanLicenseLabel, easyReason: easyReason, easyShortLabel: easyShortLabel,
+    cleanLicenseLabel: cleanLicenseLabel, easyReason: easyReason, easyShortLabel: easyShortLabel, easySummaryHtml: easySummaryHtml,
     isSpecialCertName: isSpecialCertName, naraMatchTerms: naraMatchTerms,
     todayStr: todayStr, dayDiff: dayDiff, addDaysStr: addDaysStr, fmtDateKo: fmtDateKo, weekdayKo: weekdayKo,
     ddayInfo: ddayInfo, icsEscape: icsEscape, foldLine: foldLine, buildICS: buildICS,
@@ -1365,7 +1371,8 @@
     h.push('<span class="ptitle">' + esc(p.title) + '</span>');
     h.push(summaryChipsHtml(p));
     if (kv) {
-      h.push('<span class="peasy t-' + verdictTone(kv.status) + '"><b>' + esc(easyShortLabel(kv.status)) + '</b> ' + esc(easyReason(ku, state.profile, kv)) + '</span>');
+      // v8.5.3 — '<b>가능</b> (근거)' 패턴: 라벨 굵게 + 근거는 괄호로
+      h.push('<span class="peasy t-' + verdictTone(kv.status) + '">' + easySummaryHtml(kv.status, easyReason(ku, state.profile, kv)) + '</span>');
     }
     h.push('<span class="pcounts">');
     if (pc.shown > 0) {
@@ -1493,7 +1500,7 @@
     h.push('<span class="uname">' + esc(u.name) + '</span>');
     h.push('<span class="umeta">' + (u.headcount == null ? '' : esc(u.headcount) + '명 · ') + esc((u.region || []).join('·') || '지역 미상') + ' · ' + esc(u.employment_type) + '</span>');
     if (excluded) h.push('<span class="unit-flag-row">' + licTagHtml(u) + '</span>');
-    if (v) h.push('<span class="ueasy t-' + verdictTone(v.status) + '">' + esc(easyReason(u, state.profile, v)) + '</span>');
+    if (v) h.push('<span class="ueasy t-' + verdictTone(v.status) + '">' + easySummaryHtml(v.status, easyReason(u, state.profile, v)) + '</span>');   // v8.5.3 — 카드와 같은 '<b>라벨</b> (근거)' 패턴
     h.push('</button>');
     h.push('<span class="unit-side">' + (v ? badgeHtml(v.status) : '') +
       '<button type="button" class="mark-btn' + markCls + '" data-action="toggle-save" data-key="' + esc(u.key) + '" aria-label="관심 저장">' + markGlyph + '</button></span>');
@@ -1542,7 +1549,7 @@
     if (wc.deadline && wc.deadline.quote) {
       h.push('<div class="wc-note">마감일 원문 문구: “' + esc(wc.deadline.quote) + '” → 대표 마감일은 알리오 채용기간 종료일(' + esc(p.deadline.date || '미상') + (p.deadline.time ? ' ' + esc(p.deadline.time) : '') + ') 기준.</div>');
     } else {
-      h.push('<div class="wc-note">대표 마감일은 알리오 채용기간 종료일(' + esc(p.deadline.date || '미상') + ') 기준이며, 공고문 원문 문구는 자동 추출되지 않았습니다.</div>');
+      h.push('<div class="wc-note">대표 마감일은 알리오 채용기간 종료일(' + esc(p.deadline.date || '미상') + ') 기준이며, 공고문 마감일 문구는 원문 공고에서 확인해 주세요.</div>');
     }
     h.push('</div>');
     return h.join('');
@@ -1575,7 +1582,7 @@
       h.push('<div class="d-reason pro"><b class="dr-status pro">' + esc(PRO_DASH_NOTE) + '</b><span class="dr-easy">' + esc(PRO_DETAIL_BODY) + '</span>'
         + '<a class="act-btn primary pro-direct" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">' + esc(PRO_LINK_LABEL) + '</a></div>');
     } else if (isSet && v) {
-      h.push('<div class="d-reason"><b class="dr-status t-' + verdictTone(v.status) + '">' + esc(v.status) + '</b><span class="dr-easy">' + esc(easyReason(u, state.profile, v)) + '</span></div>');
+      h.push('<div class="d-reason"><b class="dr-status t-' + verdictTone(v.status) + '">' + esc(v.status) + '</b><span class="dr-easy">(' + esc(easyReason(u, state.profile, v)) + ')</span></div>');   // v8.5.3 — 근거는 괄호로
     } else {
       h.push('<div class="d-reason unset"><b class="dr-status">조건 미설정</b><span class="dr-easy">내 조건을 설정하면 지원 가능 여부를 판정해 드려요</span>'
         + '<button type="button" class="link-btn" data-action="goto-profile">내 조건 설정하기 →</button></div>');
@@ -1600,7 +1607,7 @@
       required.forEach(function (c) { h.push(condHtml(c, false)); });
       h.push('</ul>');
     } else {
-      h.push('<div class="wc-note">추출된 필수 조건이 없습니다 — 원문 공고를 확인하세요.</div>');
+      h.push('<div class="wc-note">표시할 필수 조건이 없습니다 — 원문 공고를 확인하세요.</div>');
     }
     h.push('</div></div>');
 
@@ -1622,7 +1629,7 @@
     h.push('<div class="wc-k">면허 필터</div><div class="wc-v"><li>' + esc(licFilterText(u)) + '</li></div>');
     h.push('<div class="wc-k">판정 방식</div><div class="wc-v"><li>' + (isProUnit(u)
       ? esc('전문면허직 — 임의 판정 없음(‘' + PRO_DASH + '’ 표시 = ' + PRO_DASH_ARIA + ')') 
-      : esc('공고문에서 자동 추출한 요건에 로컬 규칙 R0~R10 적용(0토큰) · 추출 ' + (META.model || ''))) + '</li></div>');
+      : esc('공고문 요건에 판정 규칙 R0~R10 적용 · 모델 ' + String(META.model || '').split(' ')[0])) + '</li></div>');
     h.push('</div></div></details>');
 
     h.push('<div class="sec"><h2>근무조건 보기 <small>' + esc(WC_HEAD_NOTE) + '</small></h2><div class="sec-body">');
@@ -2677,7 +2684,7 @@
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 연결 예정.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
     h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 탭의 ‘전문면허직 공고 보기’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
-    h.push('<li>근무조건은 공고문 원문에서 자동으로 뽑은 내용이라 누락·오탐이 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
+    h.push('<li>근무조건은 공고문 원문에서 정리한 내용이라 누락·오류가 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
     h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
     h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
     h.push('</ul>');
@@ -3062,7 +3069,8 @@
       try { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) { /* noop */ }
     }
     if (splashTimer) clearTimeout(splashTimer);
-    splashTimer = setTimeout(function () { hideSplash(); }, 3400);
+    // v8.5.3 — 스플래시 v4(2.0초) 재생 + 0.4초 여유로 자동 종료(구 3.4초)
+    splashTimer = setTimeout(function () { hideSplash(); }, 2400);
     return true;
   }
   function hideSplash() {
