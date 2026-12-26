@@ -849,7 +849,7 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .ob-cta.ready:active{background:#1552B8;}
 .ob-footnote{margin-top:6px; text-align:center; font-size:10.5px; font-weight:600; color:var(--muted); line-height:1.4; word-break:keep-all;}
 
-/* ---------- v8.2 전문면허직 포함 토글 · 중립 배지 '전문면허 · 원문 확인' · 수집 범위 ---------- */
+/* ---------- v8.2/v8.3 전문면허직 포함 토글 · 중립 대시 '—' · 수집 범위 ---------- */
 .pro-toggle-row{margin:8px 14px 0;}
 .pro-toggle{
   width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px;
@@ -871,16 +871,19 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .pro-split{display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 16px 0; font-size:11.5px; color:var(--muted); line-height:1.4;}
 .pro-pill{display:inline-flex; align-items:center; gap:3px; height:22px; padding:0 8px; border-radius:8px; background:#EEF1F6; border:1px solid #DCE2EA; color:#3D4B5F; font-size:11px; font-weight:700; white-space:nowrap;}
 .pro-pill b{font-weight:800; font-variant-numeric:tabular-nums;}
-.badge.pro{background:#EEF1F6; color:#3D4B5F; border:1px solid #DCE2EA;}
-.badge.pro.lg{height:26px; padding:0 10px; font-size:12px; border-radius:9px;}
+/* v8.3 — 전문면허직 개별 행은 중립 대시 '—'만(반복 배지·행별 링크 0) · 안내는 .pro-note 한 곳 + '원문 보기 ↗' 1개 */
+.pro-dash{display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:22px; padding:0 7px; border-radius:8px; background:#EEF1F6; border:1px solid #DCE2EA; color:#3D4B5F; font-size:13px; font-weight:800; line-height:1;}
+.pro-dash.lg{height:26px; min-width:28px; font-size:14px; border-radius:9px;}
 .pcounts .c-pro{color:#3D4B5F; font-weight:700;}
 .pro-note{
   margin-top:7px; padding:8px 10px; border-radius:10px; background:#F8F9FB; border:1px solid var(--line-soft);
+  display:flex; align-items:center; justify-content:space-between; gap:4px 10px; flex-wrap:wrap;
   font-size:11.5px; color:var(--sub); line-height:1.45; word-break:keep-all;
 }
 .pro-note b{font-weight:800; color:var(--ink); margin-right:2px;}
+.pro-note .pn-text{flex:1 1 220px; min-width:0;}
+.pro-note-link{flex:none; margin-left:auto; font-size:11.5px; font-weight:800; color:var(--blue); text-decoration:none; white-space:nowrap;}
 .unit-row.pro-unit{background:#FAFBFC; margin:0 -14px; padding:11px 14px;}
-.pro-row-foot{display:flex; justify-content:flex-end; margin-top:3px;}
 .pro-direct{font-size:11.5px; font-weight:700; color:var(--blue); text-decoration:none; white-space:nowrap;}
 .d-reason.pro{border-color:#DCE2EA; background:#F8F9FB;}
 .d-reason.pro .dr-status.pro{color:#3D4B5F;}
