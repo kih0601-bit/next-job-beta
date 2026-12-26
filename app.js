@@ -21,6 +21,37 @@
   var REGION_OPTIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
   var EMP_FAMILIES = ['정규직', '무기계약직', '공무직', '기간제', '계약직', '인턴', '전공의'];
   var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  // 온보딩(v8.1) — 초간단 1장에서 고른 값으로 내 조건 탭과 같은 profile을 만든다.
+  // - 희망 지역: 17개 시·도 중 하나 또는 '상관없음 · 전국'(= region_flexible, 내 조건 탭의 '지역 무관(전국 지원)').
+  // - 학력: 내 조건 탭과 같은 EDUS 값만. - 자격증: CERTS(certificates)에 실제로 있는 표준 명칭만(테스트 대조).
+  var ONBOARDING_REGION_ALL = 'ALL';
+  var ONBOARDING_CERT_CHIPS = ['운전면허', '컴퓨터활용능력 1급', '컴퓨터활용능력 2급', '한국사능력검정 1급', '전기기능사', '지게차운전기능사'];
+  var ONBOARDING_EMPLOYMENT = ['정규직', '무기계약직', '공무직'];
+  function onboardingProfile(sel, base) {
+    sel = sel || {}; base = base || {};
+    var regionAll = sel.region === ONBOARDING_REGION_ALL;
+    var region = regionAll ? '서울' : sel.region;
+    return {
+      presetId: 'custom',
+      age: null,                                          // 나이는 묻지 않음 → 연령·정년 제한 미확인(내 조건에서 입력)
+      gender: base.gender === '여성' ? '여성' : '남성',     // 137개 표시 단위 전부 성별 무관 → 판정 영향 0
+      education: EDUS.indexOf(sel.education) !== -1 ? sel.education : (base.education || '대졸'),
+      region: REGION_OPTIONS.indexOf(region) !== -1 ? region : '서울',
+      region_flexible: regionAll,
+      employment_allowed: ONBOARDING_EMPLOYMENT.slice(),
+      licenses: sel.none ? [] : (sel.certs || []).filter(function (x) { return typeof x === 'string' && x; }),
+      experience_years: 0,
+      disability: '없음',
+      veteran: '없음',
+      major: ''
+    };
+  }
+  function onboardingReady(sel) {
+    sel = sel || {};
+    if (!sel.region || EDUS.indexOf(sel.education) === -1) return false;
+    if (sel.region !== ONBOARDING_REGION_ALL && REGION_OPTIONS.indexOf(sel.region) === -1) return false;
+    return sel.none === true || (sel.certs || []).length > 0;
+  }
 
   function verdictTone(status) {
     if (status === AVAILABLE) return 'avail';
@@ -516,7 +547,9 @@
     isSpecialCertName: isSpecialCertName, naraMatchTerms: naraMatchTerms,
     todayStr: todayStr, dayDiff: dayDiff, addDaysStr: addDaysStr, fmtDateKo: fmtDateKo, weekdayKo: weekdayKo,
     ddayInfo: ddayInfo, icsEscape: icsEscape, foldLine: foldLine, buildICS: buildICS,
-    buildFeedbackReport: buildFeedbackReport
+    buildFeedbackReport: buildFeedbackReport,
+    onboardingProfile: onboardingProfile, onboardingReady: onboardingReady,
+    ONBOARDING_REGION_ALL: ONBOARDING_REGION_ALL, ONBOARDING_CERT_CHIPS: ONBOARDING_CERT_CHIPS, ONBOARDING_EMPLOYMENT: ONBOARDING_EMPLOYMENT
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -554,7 +587,8 @@
     SETTINGS: 'njbeta.settings.v1',
     UNIT_PREFIX: 'njbeta.unit.',
     FEEDBACK_MEMO: 'njbeta.feedback.memo',
-    SPLASH_SESSION: 'njbeta.splashSeen'
+    SPLASH_SESSION: 'njbeta.splashSeen',
+    ONBOARD: 'njbeta.onboarding.v1'
   };
 
   function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
@@ -658,6 +692,7 @@
     calSelected: null,
     profile: INITIAL_PROFILE.profile,
     profileSet: INITIAL_PROFILE.isSet,   // 첫 방문 = 조건 미설정(false)
+    onboardingDone: lsGet(LS.ONBOARD) === '1',   // v8.1: 온보딩(선택 저장 또는 '먼저 둘러보기')을 마쳤으면 다시 안 띄운다
     settings: loadSettings(),
     statuses: loadStatuses(),
     verdicts: {},
@@ -677,7 +712,8 @@
     state.verdicts = v;
   }
 
-  function saveProfile() { state.profileSet = true; lsSet(LS.PROFILE, JSON.stringify(state.profile)); }
+  function saveProfile() { state.profileSet = true; lsSet(LS.PROFILE, JSON.stringify(state.profile)); markOnboardingDone(); }
+  function markOnboardingDone() { if (!state.onboardingDone) { state.onboardingDone = true; lsSet(LS.ONBOARD, '1'); } }
   function saveSettings() { lsSet(LS.SETTINGS, JSON.stringify(state.settings)); }
   function clearProfile() {
     lsRemove(LS.PROFILE);
@@ -924,32 +960,34 @@
     h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">' + esc(item.name) + ' 자격증에 추가</button><button type="button" class="act-btn" data-action="specup-goto-profile">전체 추천 보기</button></div>');
     return h.join('');
   }
-  // ---------- 홈 스펙업 강조 카드 (v8 · 4탭 유지) ----------
-  // v7 의 얇은 1줄 스트립/링크를 대신하는 홈 상단 강조 카드. 데이터는 내 조건 탭의 스펙업 추천·시트와
-  // 완전히 같은 specupResult() 한 곳에서만 가져온다(가짜 "+N곳" 숫자 0).
+  // ---------- 홈 스펙업 카드 (v8.1 · 앱 본체 카드와 통일된 담백한 흰색 카드) ----------
+  // v8 의 #EEF4FF 광고 배너 같은 강조 카드/꽉 찬 파란 CTA 를 걷어내고, 앱 본체 카드(흰 바탕 · 1px 선)와
+  // 같은 톤의 카드로 정리했다(실사용자 피드백: "색감 때문에 광고인 줄 알았다").
+  // 데이터는 내 조건 탭의 스펙업 추천·시트와 완전히 같은 specupResult() 한 곳에서만 가져온다(가짜 "+N곳" 숫자 0).
   function specupHeroHtml() {
     var postings = META.counts.postings;
     var h = [];
     if (!state.profileSet) {
-      // ① 조건 미설정(첫 방문자) — 가짜 숫자 없이 가치 안내 + 내 조건 CTA
+      // ① 조건 미설정(먼저 둘러보기 후) — 가짜 숫자 없이 네이티브 설정 카드 톤
       h.push('<section class="specup-card specup-card-unset" id="specupHero" aria-label="스펙업">');
       h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
-      h.push('<p class="spc-head">자격증 1개 더 따면 열리는 공고, 바로 찾아드려요</p>');
-      h.push('<p class="spc-sub">실측 ' + esc(postings) + '개 공고 기준으로 나에게 부족한 자격증과 추가되는 공고를 즉시 계산해요</p>');
-      h.push('<button type="button" class="spc-cta" data-action="goto-profile">내 조건 입력하기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
+      h.push('<div class="spc-row">');
+      h.push('<p class="spc-head">내 조건 설정하고 가능/불가 + 스펙업 확인하기</p>');
+      h.push('<button type="button" class="spc-cta" data-action="goto-profile">설정하기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
+      h.push('</div>');
       h.push('</section>');
       return h.join('');
     }
     var res = specupResult();
     if (!res.items.length) {
-      // ③ 조건 설정 · 0건 — 과장·은폐 없이 정직하게
+      // ③ 조건 설정 · 0건 — 과장·은폐 없이 정직하게(흰 바탕 · 조용한 1줄)
       h.push('<section class="specup-card specup-card-zero" id="specupHero" aria-label="스펙업">');
       h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
       h.push('<p class="spc-zero" id="specupHeroZero">현재 스냅샷(' + esc(postings) + '공고)에서는 자격증 1개 추가로 새로 열리는 단위가 없어요</p>');
       h.push('</section>');
       return h.join('');
     }
-    // ② 조건 설정 · 후보 있음 — 1순위 자격증 + 실계산 +N곳 + 상위 최대 3개 칩 + 열리는 공고 보기
+    // ② 조건 설정 · 후보 있음 — 1순위 자격증 + 실계산 +N곳 + 상위 최대 3개 칩 + 콤팩트 아웃라인 '열리는 공고 보기 ▸'
     var top = res.items[0];
     var chips = res.items.slice(0, 3);
     h.push('<section class="specup-card" id="specupHero" aria-label="스펙업">');
@@ -960,7 +998,9 @@
       h.push('<button type="button" class="spc-chip' + (i === 0 ? ' top' : '') + '" data-action="specup-open" data-name="' + esc(it.name) + '">' + esc(it.name) + ' <b>+' + it.count + '곳</b></button>');
     });
     h.push('</div>');
+    h.push('<div class="spc-actions">');
     h.push('<button type="button" class="spc-cta" data-action="specup-open" data-name="' + esc(top.name) + '">열리는 공고 보기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
+    h.push('</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -2174,6 +2214,95 @@
     return h.join('');
   }
 
+  // ---------- 초간단 1장 온보딩 (v8.1) ----------
+  // 첫 방문(저장된 프로필 없음 · onboardingDone=false)에 스플래시가 끝난 직후 1회만 띄운다.
+  // 고른 값은 내 조건 탭과 같은 profile 필드로 저장되고, goTab('home') → render() → recomputeVerdicts()로
+  // 홈의 지원 가능/불가 배지와 specupResult() 스펙업 +N곳이 첫 화면에 바로 반영된다.
+  var obSel = { region: '', education: '', certs: [], none: false };
+
+  function onboardingEligible() {
+    return !state.profileSet && !state.onboardingDone;
+  }
+  function onboardingCertOptions() {
+    // CERTS(certificates)에 실제로 있는 표준 명칭만 남긴다(없는 이름은 칩을 만들지 않는다).
+    var names = [];
+    for (var i = 0; i < ONBOARDING_CERT_CHIPS.length; i++) {
+      var nm = ONBOARDING_CERT_CHIPS[i];
+      for (var j = 0; j < CERTS.length; j++) if (CERTS[j].name === nm) { names.push(nm); break; }
+    }
+    return names;
+  }
+  function renderOnboarding() {
+    var rBox = $('obRegionChips'), eBox = $('obEduChips'), cBox = $('obCertChips');
+    if (!rBox || !eBox || !cBox) return;
+    var h = [];
+    REGION_OPTIONS.forEach(function (r) {
+      var on = obSel.region === r;
+      h.push('<button type="button" class="ob-chip' + (on ? ' on' : '') + '" data-action="ob-region" data-val="' + esc(r) + '" aria-pressed="' + on + '">' + esc(r) + '</button>');
+    });
+    var allOn = obSel.region === ONBOARDING_REGION_ALL;
+    h.push('<button type="button" class="ob-chip all' + (allOn ? ' on' : '') + '" data-action="ob-region" data-val="' + ONBOARDING_REGION_ALL + '" aria-pressed="' + allOn + '">상관없음 · 전국</button>');
+    rBox.innerHTML = h.join('');
+
+    eBox.innerHTML = EDUS.map(function (e) {
+      var on = obSel.education === e;
+      return '<button type="button" class="ob-chip' + (on ? ' on' : '') + '" data-action="ob-edu" data-val="' + esc(e) + '" aria-pressed="' + on + '">' + esc(e) + '</button>';
+    }).join('');
+
+    var ch = [];
+    ch.push('<button type="button" class="ob-chip' + (obSel.none ? ' on' : '') + '" data-action="ob-cert-none" aria-pressed="' + (!!obSel.none) + '">없음</button>');
+    onboardingCertOptions().forEach(function (nm) {
+      var on = obSel.certs.indexOf(nm) !== -1;
+      ch.push('<button type="button" class="ob-chip' + (on ? ' on' : '') + '" data-action="ob-cert" data-val="' + esc(nm) + '" aria-pressed="' + on + '">' + esc(nm) + '</button>');
+    });
+    cBox.innerHTML = ch.join('');
+
+    var ready = onboardingReady(obSel);
+    var btn = $('obSubmit');
+    if (btn) { btn.classList.toggle('ready', ready); btn.setAttribute('data-ready', ready ? '1' : '0'); }
+    var v = $('onboardingView');
+    if (v) {
+      ['region', 'education', 'certs'].forEach(function (g) {
+        var f = v.querySelector('.ob-field[data-ob-group="' + g + '"]');
+        if (!f) return;
+        var done = g === 'region' ? !!obSel.region : g === 'education' ? !!obSel.education : (obSel.none || obSel.certs.length > 0);
+        f.classList.toggle('done', done);
+      });
+    }
+  }
+  function showOnboardingIfNeeded() {
+    if (!onboardingEligible()) return false;
+    obSel = { region: '', education: '', certs: [], none: false };
+    renderOnboarding();
+    var v = $('onboardingView');
+    if (!v) return false;
+    v.hidden = false;
+    return true;
+  }
+  function hideOnboarding() {
+    var v = $('onboardingView');
+    if (v) v.hidden = true;
+  }
+  function skipOnboarding() {
+    markOnboardingDone();          // '먼저 둘러보기' → 다시 띄우지 않는다(프로필은 저장하지 않음 = 조건 미설정 홈)
+    hideOnboarding();
+    goTab('home');
+  }
+  function submitOnboarding() {
+    if (!onboardingReady(obSel)) { showToast('희망 지역 · 학력 · 보유 자격증을 모두 골라 주세요'); return; }
+    var base = state.profile || profileFromPreset(presetById('P4'));
+    state.profile = sanitizeProfile(onboardingProfile(obSel, base));
+    state.filter = 'all';
+    state.sortMode = null;
+    state.calSelected = null;
+    state.detailKey = null;
+    state.plannerTab = 'mine';
+    state.naraView = 'match'; state.naraLevel = 'all'; state.naraJob = 'all'; state.naraRegion = 'all';
+    saveProfile();                 // 실제 profile 저장 + onboardingDone = true
+    hideOnboarding();
+    goTab('home');                 // render() → recomputeVerdicts() → 홈 배지·스펙업 +N곳 즉시 재계산
+  }
+
   // ---------- 탭/상세 전환 ----------
   var TAB_SCREENS = { home: 'screen-home', calendar: 'screen-calendar', status: 'screen-status', profile: 'screen-profile' };
 
@@ -2469,6 +2598,12 @@
     else if (action === 'apply-special-preset') { applyPresetById(SPECIAL_PRESET_ID); }
     else if (action === 'goto-profile') goTab('profile');
     else if (action === 'goto-home') goTab('home');
+    else if (action === 'onboarding-skip') skipOnboarding();
+    else if (action === 'onboarding-submit') submitOnboarding();
+    else if (action === 'ob-region') { obSel.region = el.dataset.val; renderOnboarding(); }
+    else if (action === 'ob-edu') { obSel.education = el.dataset.val; renderOnboarding(); }
+    else if (action === 'ob-cert-none') { if (obSel.none) obSel.none = false; else { obSel.none = true; obSel.certs = []; } renderOnboarding(); }
+    else if (action === 'ob-cert') { if (obSel.none) obSel.none = false; toggleArr(obSel.certs, el.dataset.val); renderOnboarding(); }
     else if (action === 'toggle-posting') { var pid = el.dataset.pid; if (state.openPostings[pid]) delete state.openPostings[pid]; else state.openPostings[pid] = 1; render(); }
     else if (action === 'toggle-wc') { var pw = el.dataset.pid; if (state.openWC[pw]) delete state.openWC[pw]; else state.openWC[pw] = 1; render(); }
     else if (action === 'toggle-excluded') { var pe = el.dataset.pid; if (state.openExcludedLocal[pe]) delete state.openExcludedLocal[pe]; else state.openExcludedLocal[pe] = 1; render(); }
@@ -2618,10 +2753,10 @@
   var splashTimer = null;
   function showSplash(force) {
     var sp = $('splash'), vid = $('splashVideo');
-    if (!sp) return;
+    if (!sp) return false;
     var reduce = false;
     try { reduce = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* noop */ }
-    if (!force && (ssGet(LS.SPLASH_SESSION) === '1' || reduce)) return;
+    if (!force && (ssGet(LS.SPLASH_SESSION) === '1' || reduce)) return false;
     sp.hidden = false;
     if (vid) {
       try { vid.currentTime = 0; } catch (e) { /* noop */ }
@@ -2629,6 +2764,7 @@
     }
     if (splashTimer) clearTimeout(splashTimer);
     splashTimer = setTimeout(function () { hideSplash(); }, 3400);
+    return true;
   }
   function hideSplash() {
     var sp = $('splash'), vid = $('splashVideo');
@@ -2636,6 +2772,7 @@
     if (sp) sp.hidden = true;
     if (vid) { try { vid.pause(); } catch (e) { /* noop */ } }
     ssSet(LS.SPLASH_SESSION, '1');
+    showOnboardingIfNeeded();   // v8.1: 스플래시가 끝난 직후 1회 — 저장된 프로필이 없고 온보딩을 아직 안 했을 때만
   }
 
   function init() {
@@ -2657,7 +2794,9 @@
     // 첫 방문에는 프로필을 저장하지 않는다(조건 미설정 상태로 시작).
     if (!lsGet(LS.SETTINGS)) saveSettings();
     render();
-    showSplash(false);
+    var splashShown = showSplash(false);
+    // v8.1: 스플래시가 없거나(이미 본 세션 · 모션 줄이기) 스플래시가 끝난 직후 초간단 1장 온보딩 1회
+    if (!splashShown) showOnboardingIfNeeded();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

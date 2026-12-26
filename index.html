@@ -59,6 +59,39 @@
       <span>내 조건</span>
     </button>
   </nav>
+
+  <!-- 초간단 1장 온보딩 (v8.1 · 첫 방문 1회 · 스플래시가 끝난 직후 표시 · '먼저 둘러보기' 가능) -->
+  <section id="onboardingView" class="onboarding" aria-labelledby="obTitle" hidden>
+    <div class="ob-top">
+      <div class="brand">
+        <img class="mark" src="nextjob-logo-192.png" alt="Next Job" width="32" height="32" style="object-fit:contain;display:block">
+        <span class="brand-name">Next <span>Job</span></span>
+        <span class="beta-pill"><i></i>BETA</span>
+      </div>
+      <button type="button" class="ob-skip" id="obSkip" data-action="onboarding-skip">먼저 둘러보기</button>
+    </div>
+    <div class="ob-body" id="obBody">
+      <h1 class="ob-title" id="obTitle">내 조건 3개만 고르면<br>지원 가능한 공고만 콕 집어줘요</h1>
+      <p class="ob-sub">전국 모집 단위는 지역과 관계없이 자동 노출돼요 · 상세 조건은 나중에 수정 가능</p>
+      <div class="ob-field" data-ob-group="region">
+        <div class="ob-label"><span class="ob-num">1</span><b>희망 지역</b><span class="ob-hint">하나만 골라요</span></div>
+        <div class="ob-chips" id="obRegionChips" role="group" aria-label="희망 지역"></div>
+      </div>
+      <div class="ob-field" data-ob-group="education">
+        <div class="ob-label"><span class="ob-num">2</span><b>학력</b><span class="ob-hint">최종 학력</span></div>
+        <div class="ob-chips" id="obEduChips" role="group" aria-label="학력"></div>
+      </div>
+      <div class="ob-field" data-ob-group="certs">
+        <div class="ob-label"><span class="ob-num">3</span><b>보유 자격증</b><span class="ob-hint">없으면 '없음' · 여러 개 가능</span></div>
+        <div class="ob-chips" id="obCertChips" role="group" aria-label="보유 자격증"></div>
+        <div class="ob-note">다른 자격증은 내 조건 탭에서 추가할 수 있어요</div>
+      </div>
+    </div>
+    <div class="ob-foot">
+      <button type="button" class="ob-cta" id="obSubmit" data-action="onboarding-submit">내 공고 바로 보기 ▸</button>
+      <div class="ob-footnote">나이·경력·고용형태 등 상세 조건은 내 조건 탭에서 바꿀 수 있어요</div>
+    </div>
+  </section>
 </div>
 
 <div id="sheetBackdrop" class="sheet-backdrop" hidden>
