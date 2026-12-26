@@ -16,6 +16,11 @@
   var REJECT = '지원 불가';
   var HOLD = '판정 보류';
   var LICENSE_GUARD_MESSAGE = 'R0: 원문에 법정 면허·자격 요건이 있으나 추출된 필수 조건에 면허·자격이 없어 판정 보류(원문 확인 필요)';
+  // v8.2 — 전문면허직(PRO_LICENSE)은 일반 자격증·스펙업과 완전히 분리한다.
+  // 구직 내용이 전문적이어(전문의 과목·임상경력 등) 로컬 규칙으로 임의 판정하지 않고, 중립 배지 + 원문 직링크만 제공한다.
+  var PRO_BADGE = '전문면허 · 원문 확인';
+  var PRO_NOTICE = '전문의 과목·임상경력 등 세부 요건이 많아 임의 판정하지 않아요. 원문에서 직접 확인해 주세요.';
+  function isProUnit(u) { return !!u && u.license_flag === 'PRO_LICENSE'; }
   var EDU_ORDER = ['학력무관', '초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var EDUS = ['초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var REGION_OPTIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
@@ -548,6 +553,7 @@
     todayStr: todayStr, dayDiff: dayDiff, addDaysStr: addDaysStr, fmtDateKo: fmtDateKo, weekdayKo: weekdayKo,
     ddayInfo: ddayInfo, icsEscape: icsEscape, foldLine: foldLine, buildICS: buildICS,
     buildFeedbackReport: buildFeedbackReport,
+    PRO_BADGE: PRO_BADGE, PRO_NOTICE: PRO_NOTICE, isProUnit: isProUnit,
     onboardingProfile: onboardingProfile, onboardingReady: onboardingReady,
     ONBOARDING_REGION_ALL: ONBOARDING_REGION_ALL, ONBOARDING_CERT_CHIPS: ONBOARDING_CERT_CHIPS, ONBOARDING_EMPLOYMENT: ONBOARDING_EMPLOYMENT
   };
@@ -560,6 +566,8 @@
   var META = DATA.meta;
   var PRESETS = DATA.profiles.presets;
   var CERTS = DATA.certificates || [];
+  // 일반 자격증 목록(v8.2): '전문면허' 그룹(의사·약사·간호사·변호사 등)은 자격증 검색 선택 목록·스펙업 추천에서 완전히 제외한다.
+  var GENERAL_CERTS = CERTS.filter(function (c) { return c && c.name && c.group !== '전문면허'; });
   var POSTINGS = DATA.postings || [];
   var UNITS = [];
   var UNIT_BY_KEY = {};
@@ -588,7 +596,8 @@
     UNIT_PREFIX: 'njbeta.unit.',
     FEEDBACK_MEMO: 'njbeta.feedback.memo',
     SPLASH_SESSION: 'njbeta.splashSeen',
-    ONBOARD: 'njbeta.onboarding.v1'
+    ONBOARD: 'njbeta.onboarding.v1',
+    PRO_LICENSE: 'njbeta.showProLicense.v1'   // v8.2 전문면허직 포함 토글(기본 OFF · 홈/내 조건 단일 소스)
   };
 
   function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
@@ -650,9 +659,11 @@
     return { profile: profileFromPreset(presetById('P4')), isSet: false };
   }
   function loadSettings() {
+    // v8.2: 제외 단위 표시는 '전문면허직 포함' 토글(LS.PRO_LICENSE · 기본 OFF) 하나로 통합했다.
     var raw = lsGet(LS.SETTINGS);
-    var s = { showExcluded: false };
-    if (raw) { try { var o = JSON.parse(raw); s.showExcluded = !!o.showExcluded; } catch (e) { /* noop */ } }
+    var s = {};
+    if (raw) { try { var o = JSON.parse(raw); if (o && typeof o === 'object') s = o; } catch (e) { /* noop */ } }
+    delete s.showExcluded;
     return s;
   }
   function loadStatuses() {
@@ -693,6 +704,7 @@
     profile: INITIAL_PROFILE.profile,
     profileSet: INITIAL_PROFILE.isSet,   // 첫 방문 = 조건 미설정(false)
     onboardingDone: lsGet(LS.ONBOARD) === '1',   // v8.1: 온보딩(선택 저장 또는 '먼저 둘러보기')을 마쳤으면 다시 안 띄운다
+    showProLicense: lsGet(LS.PRO_LICENSE) === '1',   // v8.2: 전문면허직 포함 토글(기본 OFF) — 홈/내 조건 단일 소스
     settings: loadSettings(),
     statuses: loadStatuses(),
     verdicts: {},
@@ -707,6 +719,7 @@
     var v = {};
     for (var i = 0; i < UNITS.length; i++) {
       var u = UNITS[i].unit;
+      if (isProUnit(u)) continue;   // v8.2: 전문면허직은 임의 판정하지 않는다(중립 배지 '전문면허 · 원문 확인'만)
       v[u.key] = judgeUnit(u, state.profile);
     }
     state.verdicts = v;
@@ -739,9 +752,15 @@
   }
 
   // ---------- 표시/필터 ----------
-  function isUnitShown(u) {
+  // v8.2: 기본은 NONE(137단위)만. '전문면허직 포함' 토글(ON)이면 PRO_LICENSE(39단위)도 함께 보인다.
+  // CHECK_REQUIRED(면허 확인 필요 3단위)는 카드별 '제외 단위 보기'(openExcludedLocal)로만 열어 본다.
+  function isUnitShownByToggle(u) {
     if (u.license_flag === 'NONE') return true;
-    if (state.settings.showExcluded) return true;
+    if (isProUnit(u)) return !!state.showProLicense;
+    return false;
+  }
+  function isUnitShown(u) {
+    if (isUnitShownByToggle(u)) return true;
     return !!state.openExcludedLocal[u.pid];
   }
   function unitStatus(key) { var s = state.statuses[key]; return s ? s.state : null; }
@@ -754,28 +773,35 @@
   function passesFilter(u, filter) {
     if (filter === 'all') return true;
     if (filter === 'saved') return !!unitStatus(u.key);
+    if (filter === 'pro') return isProUnit(u);
+    if (isProUnit(u)) return false;   // 전문면허직은 지원 가능/조건부/불가/보류 필터에 섞지 않는다
     var v = state.verdicts[u.key];
+    if (!v) return false;
     return verdictTone(v.status) === filter;
   }
 
   function countsForShown() {
-    var c = { avail: 0, cond: 0, reject: 0, hold: 0, saved: 0, total: 0 };
+    // c.total·c.pro 는 표시 중인 전체(전문면허 포함), avail/cond/reject/hold 는 판정 대상(전문면허 제외)만 센다.
+    var c = { avail: 0, cond: 0, reject: 0, hold: 0, saved: 0, total: 0, pro: 0, judged: 0 };
     for (var i = 0; i < UNITS.length; i++) {
       var u = UNITS[i].unit;
       if (!isUnitShown(u)) continue;
       c.total++;
+      if (unitStatus(u.key)) c.saved++;
+      if (isProUnit(u)) { c.pro++; continue; }   // 전문면허직은 요약 4칸 판정 숫자에 임의 합산하지 않는다
+      c.judged++;
       var v = state.verdicts[u.key];
       if (v) c[verdictTone(v.status)]++;
-      if (unitStatus(u.key)) c.saved++;
     }
     return c;
   }
   function postingCounts(p) {
-    var c = { avail: 0, cond: 0, reject: 0, hold: 0, shown: 0, excluded: 0, total: p.units.length };
+    var c = { avail: 0, cond: 0, reject: 0, hold: 0, shown: 0, excluded: 0, total: p.units.length, pro: 0 };
     for (var i = 0; i < p.units.length; i++) {
       var u = p.units[i];
       if (isUnitShown(u)) {
         c.shown++;
+        if (isProUnit(u)) { c.pro++; continue; }   // 전문면허직은 판정 집계에서 제외
         var v = state.verdicts[u.key];
         if (v) c[verdictTone(v.status)]++;
       } else c.excluded++;
@@ -872,12 +898,14 @@
   var SPECUP_LIMIT = 5;
   var specupMemo = { key: null, res: null };
   function specupVisible(u) {
-    return u.license_flag === 'NONE' || !!state.settings.showExcluded || !!state.openExcludedLocal[u.pid];
+    // v8.2: '전문면허직 포함' 토글 상태와 무관하게 전문면허직 단위는 스펙업 추천에서 항상 제외한다.
+    if (isProUnit(u)) return false;
+    return u.license_flag === 'NONE' || (u.license_flag === 'CHECK_REQUIRED' && !!state.openExcludedLocal[u.pid]);
   }
   function specupResult() {
     if (!state.profileSet) return { total: 0, items: [] };
     var p = state.profile;
-    var key = JSON.stringify([p.age, p.gender, p.education, p.region, !!p.region_flexible, p.employment_allowed, p.licenses, p.experience_years, p.disability, p.veteran, p.major, !!state.settings.showExcluded, Object.keys(state.openExcludedLocal).sort()]);
+    var key = JSON.stringify([p.age, p.gender, p.education, p.region, !!p.region_flexible, p.employment_allowed, p.licenses, p.experience_years, p.disability, p.veteran, p.major, Object.keys(state.openExcludedLocal).sort()]);
     if (specupMemo.key === key && specupMemo.res) return specupMemo.res;
     var res = specupCompute(UNITS.map(function (r) { return r.unit; }), CERTS, p, { isShown: specupVisible });
     specupMemo.key = key;
@@ -941,8 +969,8 @@
       res.items.slice(0, SPECUP_LIMIT).forEach(function (it) { h.push(specupRowHtml(it, today)); });
       h.push('</div>');
     }
-    var shownTotal = countsForShown().total;
-    h.push('<div class="specup-foot">2026-12-25 스냅샷 ' + esc(META.counts.postings) + '공고 · 현재 표시 단위 ' + shownTotal + '개 기준 즉석 계산 · 전문면허 자격증·전문면허직 ' + esc(META.counts.pro_license_units) + '·면허 확인 필요 ' + esc(META.counts.check_required_units) + '단위는 기본 목록에서 숨겨져 있어 제외'
+    var shownTotal = countsForShown().judged;
+    h.push('<div class="specup-foot">2026-12-25 스냅샷 ' + esc(META.counts.postings) + '공고 · 현재 판정 대상 ' + shownTotal + '단위 기준 즉석 계산 · 전문면허 자격증·전문면허직 ' + esc(META.counts.pro_license_units) + '·면허 확인 필요 ' + esc(META.counts.check_required_units) + '단위는 스펙업 추천에서 제외'
       + (res.total > SPECUP_LIMIT ? ' · 상위 ' + SPECUP_LIMIT + '개 표시(총 ' + res.total + '개)' : '') + '</div>');
     h.push('</div></div>');
     return h.join('');
@@ -1016,14 +1044,27 @@
     // 아주 조용한 1줄 메타 — 상세 기준·한계는 '기준 보기' 시트 안에 그대로 보존
     h.push('<div class="home-meta"><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
 
+    // v8.2 — 전문면허직 포함 토글(기본 OFF). 홈 상단 토글과 내 조건 탭 스위치는 같은 state.showProLicense 하나를 쓴다.
+    var proN = META.counts.pro_license_units;
+    h.push('<div class="pro-toggle-row">');
+    h.push('<button type="button" class="pro-toggle" id="proToggle" data-action="toggle-pro-license" role="switch" aria-checked="' + (state.showProLicense ? 'true' : 'false') + '" aria-label="전문면허직 포함">'
+      + '<span class="pt-text"><span class="pt-main"><b>전문면허직 포함</b> <span class="pt-count">(' + esc(proN) + ')</span></span>'
+      + '<span class="pt-hint">의사·약사·간호사 등 · 임의 판정 없이 원문 확인용</span></span>'
+      + '<span class="switch' + (state.showProLicense ? ' on' : '') + '" aria-hidden="true"></span></button>');
+    h.push('</div>');
+    if (state.showProLicense) {
+      h.push('<div class="pro-on-note" id="proOnNote">전문면허직 ' + esc(proN) + '단위는 지원 가능/불가를 임의 판정하지 않고 <b>' + esc(PRO_BADGE) + '</b> 배지로만 보여 드려요. 원문에서 세부 요건을 확인해 주세요.</div>');
+    }
+
     var filters = [
       { k: 'all', label: '전체', n: c.total },
       { k: 'avail', label: '지원 가능', n: c.avail },
       { k: 'cond', label: '조건부', n: c.cond },
       { k: 'reject', label: '지원 불가', n: c.reject },
-      { k: 'hold', label: '보류', n: c.hold },
-      { k: 'saved', label: '저장', n: c.saved }
+      { k: 'hold', label: '보류', n: c.hold }
     ];
+    if (state.showProLicense) filters.push({ k: 'pro', label: '전문면허', n: c.pro });
+    filters.push({ k: 'saved', label: '저장', n: c.saved });
 
     if (!isSet) {
       // 첫 방문: 조건 미설정 → 43공고 전체를 최신 공고순으로
@@ -1038,6 +1079,10 @@
       });
       h.push('</div>');
       h.push('<div class="summary-note"><span>내 조건 · ' + esc(profileSummaryShort(state.profile)) + '</span><button type="button" class="link-btn" data-action="goto-profile">조건 바꾸기</button></div>');
+      if (state.showProLicense) {
+        // 전문면허직은 위 4칸(지원 가능/조건부/불가/보류)에 합산하지 않고 별도 숫자로 분리 표시
+        h.push('<div class="pro-split" id="proSplit"><span class="pro-pill">전문면허 <b>' + c.pro + '</b></span><span>판정 없이 원문 확인용 · 위 4칸 숫자에 합산하지 않아요</span></div>');
+      }
       // 스펙업 강조 카드 (v8 ②③): 후보 있으면 +N곳 강조, 0건이면 정직 안내
       h.push(specupHeroHtml());
     }
@@ -1045,7 +1090,7 @@
     var spCerts = isSet ? specialSelectedCerts(state.profile) : [];
     if (spCerts.length) {
       h.push(renderNaraBlock(today, spCerts));
-      h.push('<div class="sec-div"><b>공공기관 공고</b><span>' + esc(META.counts.postings) + '공고 · ' + c.total + '모집단위 · 첨부 판독 완료</span></div>');
+      h.push('<div class="sec-div"><b>공공기관 공고</b><span>' + esc(META.counts.postings) + '공고 · ' + c.total + '모집단위' + (c.pro ? ' (전문면허 ' + c.pro + ' 포함)' : '') + ' · 첨부 판독 완료</span></div>');
     }
 
     if (isSet) {
@@ -1110,7 +1155,10 @@
       h.push('</div>');
     }
 
-    h.push('<div class="foot-note">NEXT JOB 비공개 베타 · 2026-12-25 스냅샷 · 저장은 이 브라우저에만</div>');
+    // v8.2 — 수집 범위 투명 표시(형님 피드백: 누락 오인 방지): 홈 하단 작은 1줄 + '기준 보기' 시트에 포함/미포함
+    h.push('<div class="foot-note">NEXT JOB 비공개 베타 · 2026-12-25 스냅샷 · 저장은 이 브라우저에만'
+      + '<br><span class="scope-line">수집 범위: 잡알리오 43공고 + 나라일터 교육청·학교 50건 · 시·도 교육청 자체 게시판(17곳)·시·군·구 지자체·보건소 자체 공고는 아직 미포함(실시간 수집 확대 예정) '
+      + '<button type="button" class="link-btn" data-action="open-info">기준 보기</button></span></div>');
     el.innerHTML = h.join('');
   }
 
@@ -1179,12 +1227,19 @@
     return best || visibleUnits[0];
   }
 
+  function hiddenByToggleCount(p) {
+    var n = 0;
+    for (var i = 0; i < p.units.length; i++) if (!isUnitShownByToggle(p.units[i])) n++;
+    return n;
+  }
+
   function renderPostingCard(p, visibleUnits, today) {
     var isSet = state.profileSet;
     var open = !!state.openPostings[p.id];
     var pc = postingCounts(p);
-    var hiddenCount = state.settings.showExcluded ? 0 : p.units.filter(function (u) { return u.license_flag !== 'NONE'; }).length;
+    var hiddenCount = hiddenByToggleCount(p);
     var localOpen = !!state.openExcludedLocal[p.id];
+    var visPro = visibleUnits.filter(isProUnit).length;
     var dd = ddayInfo(p.deadline.date, today);
     var ku = keyUnitFor(visibleUnits);
     var kuText = ku ? (ku.name + (visibleUnits.length > 1 ? ' 외 ' + (visibleUnits.length - 1) + '개 단위' : '')) : '';
@@ -1212,6 +1267,7 @@
         if (pc.reject) h.push('<span class="c-reject">불가 ' + pc.reject + '</span>');
         if (pc.hold) h.push('<span class="c-hold">보류 ' + pc.hold + '</span>');
       }
+      if (pc.pro) h.push('<span class="c-pro">전문면허 ' + pc.pro + '</span>');
       h.push('<span class="c-total">모집단위 ' + pc.shown + '</span>');
     } else {
       h.push('<span class="c-total">표시할 단위 없음 · 제외 ' + pc.excluded + '건(전문면허·확인 필요)</span>');
@@ -1224,12 +1280,19 @@
         + '<span>채용기간 ' + esc((p.period && p.period.raw) || '-') + '</span>'
         + '<span>공고문 ' + esc(p.total_pages || '-') + '쪽 · 파일 ' + esc(p.file_count || '-') + '개</span></div>');
 
+      if (visPro) {
+        // v8.2 — 전문면허직은 판정하지 않고 중립 배지 + 원문 직링크만 (1줄 안내)
+        h.push('<div class="pro-note"><b>전문면허직 ' + visPro + '단위</b> · ' + esc(PRO_NOTICE) + '</div>');
+      }
       if (visibleUnits.length) {
         h.push('<ul class="units">');
         visibleUnits.forEach(function (u) { h.push(renderUnitRow(u)); });
         h.push('</ul>');
       } else if (hiddenCount > 0) {
-        h.push('<div class="hidden-note"><span>이 공고의 모집단위 ' + pc.total + '건은 모두 전문면허직·면허 확인 필요로 기본 목록에서 숨겨져 있습니다.</span>'
+        var hiddenPro = 0;
+        for (var hi = 0; hi < p.units.length; hi++) if (isProUnit(p.units[hi]) && !state.openExcludedLocal[p.id]) hiddenPro++;
+        h.push('<div class="hidden-note"><span>이 공고의 모집단위 ' + pc.total + '건은 모두 전문면허직·면허 확인 필요로 기본 목록에서 숨겨져 있습니다.'
+          + (hiddenPro ? ' 홈 상단 ‘전문면허직 포함’을 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
           + '<button type="button" data-action="toggle-excluded" data-pid="' + esc(p.id) + '">제외 단위 보기</button></div>');
       }
 
@@ -1248,7 +1311,34 @@
     return h.join('');
   }
 
+  // v8.2 — 전문면허직 모집단위 행: 지원 가능/조건부/불가/보류 배지·근거 없이 중립 배지 '전문면허 · 원문 확인' + 원문 직링크만.
+  // 임의로 분류하지 않는다(전문의 과목·임상경력 등 세부 요건이 많아 원문 확인이 기준).
+  function renderProUnitRow(u) {
+    var st = unitStatus(u.key);
+    var markCls = st === 'saved' ? ' on' : st === 'applied' ? ' applied' : '';
+    var markGlyph = st === 'applied' ? '✓' : st === 'saved' ? '★' : '☆';
+    var rec = UNIT_BY_KEY[u.key];
+    var p = (rec && rec.posting) || POSTING_BY_ID[u.pid] || null;
+    var matched = (u.license_matched || []).join(', ');
+    var localReveal = !!state.openExcludedLocal[u.pid];
+    var h = [];
+    h.push('<li class="unit-row pro-unit' + (localReveal ? ' excluded-unit' : '') + '" data-key="' + esc(u.key) + '">');
+    h.push('<div class="unit-line">');
+    h.push('<button type="button" class="unit-main" data-action="open-unit" data-key="' + esc(u.key) + '">');
+    h.push('<span class="uname">' + esc(u.name) + '</span>');
+    h.push('<span class="umeta">' + (u.headcount == null ? '' : esc(u.headcount) + '명 · ') + esc((u.region || []).join('·') || '지역 미상') + ' · ' + esc(u.employment_type) + '</span>');
+    h.push('<span class="unit-flag-row"><span class="tag-lic">전문면허직' + (matched ? ' · ' + esc(matched) : '') + '</span></span>');
+    h.push('</button>');
+    h.push('<span class="unit-side"><span class="badge pro">' + esc(PRO_BADGE) + '</span>'
+      + '<button type="button" class="mark-btn' + markCls + '" data-action="toggle-save" data-key="' + esc(u.key) + '" aria-label="관심 저장">' + markGlyph + '</button></span>');
+    h.push('</div>');
+    h.push('<div class="pro-row-foot">' + (p ? '<a class="pro-direct" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">원문에서 직접 확인 ↗</a>' : '') + '</div>');
+    h.push('</li>');
+    return h.join('');
+  }
+
   function renderUnitRow(u, forceExcluded) {
+    if (isProUnit(u)) return renderProUnitRow(u);   // 전문면허직은 임의 판정 배지·근거를 붙이지 않는다
     var v = state.verdicts[u.key] || null;
     var st = unitStatus(u.key);
     var markCls = st === 'saved' ? ' on' : st === 'applied' ? ' applied' : '';
@@ -1333,10 +1423,16 @@
     h.push('<div class="detail-top"><button type="button" class="back-btn" data-action="back">‹ 목록</button><span class="dt-label">모집단위 상세</span>'
       + '<button type="button" class="fb-mini dt-right" data-action="feedback-here" data-key="' + esc(u.key) + '">⚑ 피드백</button></div>');
     h.push('<div class="d-body">');
-    h.push('<div class="d-badges">' + (isSet && v ? badgeHtml(v.status, true) : '') + ddayHtml(p.deadline.date, today) + licTagHtml(u) + '</div>');
+    h.push('<div class="d-badges">' + (isProUnit(u)
+        ? '<span class="badge pro lg">' + esc(PRO_BADGE) + '</span>'
+        : ((isSet && v ? badgeHtml(v.status, true) : '') + licTagHtml(u))) + ddayHtml(p.deadline.date, today) + '</div>');
     h.push('<div class="d-org">' + esc(p.org) + '</div>');
     h.push('<h1 class="d-title">' + esc(u.name) + '</h1>');
-    if (isSet && v) {
+    if (isProUnit(u)) {
+      // v8.2 — 전문면허직은 지원 가능/불가를 임의 판정하지 않는다: 중립 배지 + 1줄 안내 + 원문 직링크만
+      h.push('<div class="d-reason pro"><b class="dr-status pro">' + esc(PRO_BADGE) + '</b><span class="dr-easy">' + esc(PRO_NOTICE) + '</span>'
+        + '<a class="act-btn primary pro-direct" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">원문 공고 확인 ↗</a></div>');
+    } else if (isSet && v) {
       h.push('<div class="d-reason"><b class="dr-status t-' + verdictTone(v.status) + '">' + esc(v.status) + '</b><span class="dr-easy">' + esc(easyReason(u, state.profile, v)) + '</span></div>');
     } else {
       h.push('<div class="d-reason unset"><b class="dr-status">조건 미설정</b><span class="dr-easy">내 조건을 설정하면 지원 가능 여부를 판정해 드려요</span>'
@@ -1382,16 +1478,22 @@
     h.push('<div class="wc-k">출처</div><div class="wc-v"><li>' + esc(u.evidence.file || '공고문') + ' p.' + esc(u.evidence.page == null ? '?' : u.evidence.page) + '</li></div>');
     h.push('<div class="wc-k">모집단위 코드</div><div class="wc-v"><li>' + esc(u.unit_code || u.unit_id || u.key) + '</li></div>');
     h.push('<div class="wc-k">면허 필터</div><div class="wc-v"><li>' + esc(licFilterText(u)) + '</li></div>');
-    h.push('<div class="wc-k">판정 방식</div><div class="wc-v"><li>공고문에서 자동 추출한 요건에 로컬 규칙 R0~R10 적용(0토큰) · 추출 ' + esc(META.model || '') + '</li></div>');
+    h.push('<div class="wc-k">판정 방식</div><div class="wc-v"><li>' + (isProUnit(u)
+      ? esc('전문면허직 — 임의 판정 없음(중립 배지 “' + PRO_BADGE + '” · 원문 확인)') 
+      : esc('공고문에서 자동 추출한 요건에 로컬 규칙 R0~R10 적용(0토큰) · 추출 ' + (META.model || ''))) + '</li></div>');
     h.push('</div></div></details>');
 
     h.push('<div class="sec"><h2>근무조건 보기 <small>공고문에서 자동 추출</small></h2><div class="sec-body">');
     h.push(renderWorkConditions(p, false));
     h.push('</div></div>');
 
-    if (u.license_flag === 'PRO_LICENSE' || u.license_flag === 'CHECK_REQUIRED') {
+    if (isProUnit(u)) {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
-        + '기본 목록에서는 숨겨지며, 「내 조건」의 “전문면허직·면허 확인 필요 단위도 표시”를 켜면 함께 볼 수 있습니다. 면허 보유자는 내 조건에서 해당 자격을 선택하면 판정에 반영됩니다.</div></div></div>');
+        + '전문의 과목·임상경력 등 세부 요건이 많아 지원 가능 여부를 임의 판정하지 않고 원문에서 직접 확인하도록 안내합니다. '
+        + '기본 목록에서는 숨겨지며, 홈 상단 “전문면허직 포함” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
+    } else if (u.license_flag === 'CHECK_REQUIRED') {
+      h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
+        + '기본 목록에서는 숨겨지며, 홈 공고 카드의 “제외 단위 보기”로 열어 볼 수 있습니다.</div></div></div>');
     }
 
     h.push('<div class="sec"><h2>이 공고의 다른 정보</h2><div class="sec-body"><div class="wc-grid">'
@@ -1408,7 +1510,7 @@
   }
 
   function licFilterText(u) {
-    if (u.license_flag === 'PRO_LICENSE') return '전문면허직 — 기본 피드 제외' + ((u.license_matched || []).length ? ' (' + u.license_matched.join(', ') + ')' : '');
+    if (u.license_flag === 'PRO_LICENSE') return '전문면허직 — 기본 피드 제외 · 임의 판정 없음(원문 확인)' + ((u.license_matched || []).length ? ' (' + u.license_matched.join(', ') + ')' : '');
     if (u.license_flag === 'CHECK_REQUIRED') return '면허 여부 확인 필요 — 기본 피드 제외' + ((u.license_matched || []).length ? ' (' + u.license_matched.join(', ') + ')' : '');
     return '표시 (제외 아님)';
   }
@@ -2051,7 +2153,7 @@
     }
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종에서 골라요(Q-Net 국가기술자격 · 전문면허 · 운전면허 · 특수교사 교원자격 10종). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
+    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요(Q-Net 국가기술자격·기술사 · 운전면허 · 특수교사 교원자격 10종). 의사·약사·간호사·변호사 등 전문면허 ' + (CERTS.length - GENERAL_CERTS.length) + '종은 이 목록에 나오지 않아요(홈의 ‘전문면허직 포함’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -2065,10 +2167,11 @@
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
-    // 표시 설정
+    // 표시 설정 — v8.2: 전문면허직 포함 토글(홈 상단 토글과 같은 state.showProLicense 단일 소스)
     h.push('<div class="sec"><h2>표시 설정</h2><div class="sec-body">');
-    h.push('<div class="toggle-row"><div class="t-text"><b>전문면허직·면허 확인 필요 단위도 표시</b><span>기본은 숨김 — 켜면 목록과 개수에 함께 포함됩니다</span></div>'
-      + '<button type="button" class="switch' + (state.settings.showExcluded ? ' on' : '') + '" data-action="toggle-show-excluded" role="switch" aria-checked="' + (!!state.settings.showExcluded) + '" aria-label="제외 단위 표시"></button></div>');
+    h.push('<div class="toggle-row"><div class="t-text"><b>전문면허직 포함 (' + esc(META.counts.pro_license_units) + ')</b><span>의사·약사·간호사 등 — 임의 판정 없이 ‘' + esc(PRO_BADGE) + '’ 배지로만 표시해요</span></div>'
+      + '<button type="button" class="switch' + (state.showProLicense ? ' on' : '') + '" data-action="toggle-pro-license" role="switch" aria-checked="' + (!!state.showProLicense) + '" aria-label="전문면허직 포함"></button></div>');
+    h.push('<div class="fhint" id="proToggleNote">의사·약사·간호사 등 전문면허직은 일반 자격증과 별도로 홈의 <b>전문면허직 포함</b> 토글에서 켜고 끌 수 있어요.</div>');
     h.push('</div></div>');
 
     h.push('<div class="profile-foot"><button type="button" class="ghost-btn" data-action="profile-reset">조건 비우기</button><button type="button" class="ghost-btn go" data-action="goto-home">피드 보기 →</button></div>');
@@ -2085,8 +2188,9 @@
     var nq = licNorm(q);
     if (!nq) return [];
     var starts = [], contains = [], viaAlias = [];
-    for (var i = 0; i < CERTS.length; i++) {
-      var c = CERTS[i];
+    // v8.2 — 일반 자격증 목록(GENERAL_CERTS)만 검색한다. 전문면허 그룹(의사·약사·간호사 등)은 절대 섞지 않는다.
+    for (var i = 0; i < GENERAL_CERTS.length; i++) {
+      var c = GENERAL_CERTS[i];
       var n = licNorm(c.name);
       if (n.indexOf(nq) === 0) starts.push(c);
       else if (n.indexOf(nq) !== -1) contains.push(c);
@@ -2382,9 +2486,22 @@
     var h = [];
     h.push('<h2 id="sheetTitle">이 베타의 기준</h2>');
     h.push('<p class="sheet-sub">2026-12-25에 수집·판정한 43공고 스냅샷 · 실시간 자동 수집이 아닙니다 · 아래 숫자와 한계를 그대로 공개해요</p>');
+    // v8.2 — 수집 범위 투명 표시(형님 피드백: “이 앱만 봤다가 놓치는 공고가 있으면 쓰는 의미가 없다”)
+    // 실제 데이터 출처만 적는다: 알리오(job.alio.go.kr) 43공고 · 나라일터(gojobs.go.kr) 교육청·학교 50건. 미포함 범위도 숨김 없이.
+    h.push('<div class="scope-box" id="scopeBox">');
+    h.push('<div class="scope-row scope-in"><b>현재 포함</b><ul>');
+    h.push('<li><b>잡알리오(ALIO)</b> 공고 ' + cn.postings + '건 — 2026-12-25 스냅샷 · ' + cn.postings + '공고 / ' + cn.units + '모집단위 (기본 표시 ' + cn.visible_units_default + ' · 전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + ')</li>');
+    h.push('<li><b>나라일터</b> 교육청·학교 공고 ' + SP_POSTINGS.length + '건 — 2026-12-25 스냅샷 · 내 조건에 특수교사 자격증을 고른 경우 <b>목록 매칭</b>으로 표시(판정 아님)</li>');
+    h.push('<li>텍스트 공고문 ' + cn.postings + '건을 판정 대상으로 사용 — 이미지 공고 ' + cn.image_postings_excluded + '건 제외</li>');
+    h.push('</ul></div>');
+    h.push('<div class="scope-row scope-out"><b>아직 미포함</b><ul>');
+    h.push('<li>시·도 교육청 자체 게시판(17곳)</li>');
+    h.push('<li>시·군·구 지자체·보건소 자체 공고(의사·간호사 등 일부 제외)</li>');
+    h.push('</ul><p class="scope-plan">아직 수집하지 않는 범위예요 · 실시간 수집 확대 예정</p></div>');
+    h.push('</div>');
     h.push('<table class="eval-table">');
     h.push('<tr><th>수집 기준</th><td>2026-12-25 스냅샷 · ' + cn.postings + '공고 · ' + cn.units + '모집단위 (텍스트 공고문)</td></tr>');
-    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 7건 제외 · 전문면허직 ' + cn.pro_license_units + '단위 · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
+    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 홈 상단 ‘전문면허직 포함’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
     h.push('<tr><th>판정 정확도 (4가지 판정)</th><td>' + (ev.verdict_accuracy * 100).toFixed(2) + '% (' + ev.verdict_correct + '/' + ev.verdict_pairs + ')</td></tr>');
     h.push('<tr><th>모집단위 인식</th><td>F1 ' + (ev.unit_f1 * 100).toFixed(2) + '% (재현율 ' + (ev.unit_recall * 100).toFixed(2) + '% · 정밀도 ' + (ev.unit_precision * 100).toFixed(2) + '% · ' + ev.matched + '/' + ev.gt_units + ')</td></tr>');
     h.push('<tr><th>위험한 오판</th><td>지원 가능 오판 ' + ev.M2 + '건 · 불가→조건부 ' + ev.M3 + '건 · 양성 누락 ' + ev.M1 + '건</td></tr>');
@@ -2396,6 +2513,7 @@
     (META.honesty_notes || []).forEach(function (n) { h.push('<li>' + esc(n) + '</li>'); });
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 연결 예정.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
+    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 홈 상단 ‘전문면허직 포함’ 토글(기본 OFF)을 켜면 ‘' + esc(PRO_BADGE) + '’ 배지와 원문 링크만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
     h.push('<li>근무조건은 공고문 원문에서 자동으로 뽑은 내용이라 누락·오탐이 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
     h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
     h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
@@ -2487,11 +2605,13 @@
   }
   function icsItemForUnit(rec) {
     var p = rec.posting, u = rec.unit, v = state.verdicts[u.key];
+    var verdictLine = v ? ('판정: ' + v.status + ' (' + v.reason + ')')
+      : (isProUnit(u) ? ('판정: ' + PRO_BADGE + ' — 임의 판정 없음(원문 확인)') : '판정: 없음');
     return {
       uid: 'nextjob-' + u.key.replace('#', '-'),
       date: p.deadline.date,
       title: '[NEXT JOB] ' + p.org + ' · ' + u.name + ' 마감',
-      description: '판정: ' + v.status + ' (' + v.reason + ')\n고용형태: ' + u.employment_type + ' · 근무지: ' + (u.region || []).join(', ')
+      description: verdictLine + '\n고용형태: ' + u.employment_type + ' · 근무지: ' + (u.region || []).join(', ')
         + '\n근거: ' + (u.evidence.quote || '') + '\n원문: ' + p.url + '\nNEXT JOB 비공개 베타 · 2026-12-25 스냅샷',
       url: p.url
     };
@@ -2692,9 +2812,18 @@
     else if (action === 'toggle-region-flex') { markCustom(); state.profile.region_flexible = !state.profile.region_flexible; saveProfile(); render(); }
     else if (action === 'set-disability') { markCustom(); state.profile.disability = el.dataset.val; saveProfile(); render(); }
     else if (action === 'set-veteran') { markCustom(); state.profile.veteran = el.dataset.val; saveProfile(); render(); }
-    else if (action === 'toggle-show-excluded') { state.settings.showExcluded = !state.settings.showExcluded; saveSettings(); render(); }
+    else if (action === 'toggle-pro-license') {
+      // v8.2 — 홈 상단 토글과 내 조건 탭 스위치가 같은 이 상태 하나만 바꾼다(단일 소스 · localStorage njbeta.showProLicense.v1)
+      state.showProLicense = !state.showProLicense;
+      lsSet(LS.PRO_LICENSE, state.showProLicense ? '1' : '0');
+      if (!state.showProLicense && state.filter === 'pro') state.filter = 'all';
+      render();
+    }
     else if (action === 'cert-add') {
       var nm = el.dataset.name;
+      var certDef = null;
+      for (var ci = 0; ci < CERTS.length; ci++) if (CERTS[ci].name === nm) { certDef = CERTS[ci]; break; }
+      if (!certDef || certDef.group === '전문면허') { showToast('전문면허 자격은 일반 자격증 목록에서 고를 수 없어요'); return; }
       markCustom();
       if (state.profile.licenses.indexOf(nm) === -1) state.profile.licenses.push(nm);
       state.certQuery = '';

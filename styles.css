@@ -849,6 +849,56 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .ob-cta.ready:active{background:#1552B8;}
 .ob-footnote{margin-top:6px; text-align:center; font-size:10.5px; font-weight:600; color:var(--muted); line-height:1.4; word-break:keep-all;}
 
+/* ---------- v8.2 전문면허직 포함 토글 · 중립 배지 '전문면허 · 원문 확인' · 수집 범위 ---------- */
+.pro-toggle-row{margin:8px 14px 0;}
+.pro-toggle{
+  width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px;
+  background:var(--white); border:1px solid var(--line); border-radius:14px; padding:9px 12px; text-align:left;
+  transition:border-color 180ms ease, background-color 180ms ease;
+}
+.pro-toggle:active{background:#FAFBFC;}
+.pro-toggle .pt-text{min-width:0; display:flex; flex-direction:column; gap:1px;}
+.pro-toggle .pt-main{display:flex; align-items:baseline; gap:4px;}
+.pro-toggle .pt-main b{font-size:13px; font-weight:800; letter-spacing:-0.02em; color:var(--ink);}
+.pro-toggle .pt-count{font-size:11.5px; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums;}
+.pro-toggle .pt-hint{font-size:10.5px; font-weight:600; color:var(--muted); line-height:1.35; word-break:keep-all;}
+.pro-toggle .switch{display:inline-block;}
+.pro-on-note{
+  margin:6px 14px 0; padding:8px 11px; border-radius:12px; background:var(--white); border:1px solid var(--line-soft);
+  font-size:11.5px; color:var(--sub); line-height:1.5; word-break:keep-all;
+}
+.pro-on-note b{font-weight:800; color:var(--ink);}
+.pro-split{display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 16px 0; font-size:11.5px; color:var(--muted); line-height:1.4;}
+.pro-pill{display:inline-flex; align-items:center; gap:3px; height:22px; padding:0 8px; border-radius:8px; background:#EEF1F6; border:1px solid #DCE2EA; color:#3D4B5F; font-size:11px; font-weight:700; white-space:nowrap;}
+.pro-pill b{font-weight:800; font-variant-numeric:tabular-nums;}
+.badge.pro{background:#EEF1F6; color:#3D4B5F; border:1px solid #DCE2EA;}
+.badge.pro.lg{height:26px; padding:0 10px; font-size:12px; border-radius:9px;}
+.pcounts .c-pro{color:#3D4B5F; font-weight:700;}
+.pro-note{
+  margin-top:7px; padding:8px 10px; border-radius:10px; background:#F8F9FB; border:1px solid var(--line-soft);
+  font-size:11.5px; color:var(--sub); line-height:1.45; word-break:keep-all;
+}
+.pro-note b{font-weight:800; color:var(--ink); margin-right:2px;}
+.unit-row.pro-unit{background:#FAFBFC; margin:0 -14px; padding:11px 14px;}
+.pro-row-foot{display:flex; justify-content:flex-end; margin-top:3px;}
+.pro-direct{font-size:11.5px; font-weight:700; color:var(--blue); text-decoration:none; white-space:nowrap;}
+.d-reason.pro{border-color:#DCE2EA; background:#F8F9FB;}
+.d-reason.pro .dr-status.pro{color:#3D4B5F;}
+.d-reason.pro .dr-easy{color:var(--sub);}
+.d-reason.pro .pro-direct{flex:1 1 100%; width:100%; margin-top:2px;}
+.scope-box{margin-top:10px; border:1px solid var(--line); border-radius:14px; overflow:hidden; background:#FBFCFD;}
+.scope-row{padding:9px 11px; font-size:12px; line-height:1.5; color:var(--sub);}
+.scope-row + .scope-row{border-top:1px solid var(--line-soft);}
+.scope-row > b{display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:6px; font-size:11px; font-weight:800; margin-bottom:3px;}
+.scope-row.scope-in > b{background:var(--green-soft); color:var(--green);}
+.scope-row.scope-out > b{background:#FDECEC; color:#B42318;}
+.scope-row ul{margin:2px 0 0; padding-left:14px;}
+.scope-row li{position:relative; margin-top:3px; word-break:keep-all;}
+.scope-row li b{color:var(--ink); font-weight:700;}
+.scope-plan{margin-top:5px; font-size:11.5px; font-weight:700; color:var(--muted);}
+.scope-line{display:inline-block; margin-top:3px; font-size:10.5px; line-height:1.5; word-break:keep-all;}
+.scope-line .link-btn{font-size:10.5px; font-weight:800; padding:0 2px;}
+
 /* ---------- 접근성: 모션 줄이기 ---------- */
 @media (prefers-reduced-motion: reduce){
   *, *::before, *::after{animation:none !important; transition:none !important; scroll-behavior:auto !important;}
