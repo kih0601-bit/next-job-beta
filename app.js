@@ -990,23 +990,43 @@
     var h = [];
     h.push('<h2 id="sheetTitle">스펙업 · ' + esc(item.name) + '</h2>');
     h.push('<p class="sheet-sub">' + esc(item.name) + ' 자격증 1개를 추가하면 기존에 지원 불가였던 모집단위 <b>' + item.count + '곳</b>이 새로 지원 가능해져요. 홈과 같은 로컬 규칙으로 이 스냅샷에서 즉석 계산한 결과예요.</p>');
+    // v8.4: 자격증 1개 = 시트 1개 구조. 향후 '시험 정보 / 교재 보기' 같은 링크는 실제 출처가 확인된 자격증에만
+    // 이 시트 안(행 아래·버튼 위)에 추가한다. 지금은 넣지 않는다(가짜 링크·빈 버튼·자리표시 금지).
     h.push(specupRowHtml(item, today, { forceOpen: true, noAdd: true, noToggle: true }));
     h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="specup-add" data-name="' + esc(item.name) + '" data-n="' + item.count + '">' + esc(item.name) + ' 자격증에 추가</button><button type="button" class="act-btn" data-action="specup-goto-profile">전체 추천 보기</button></div>');
     return h.join('');
   }
-  // ---------- 홈 스펙업 카드 (v8.1 · 앱 본체 카드와 통일된 담백한 흰색 카드) ----------
-  // v8 의 #EEF4FF 광고 배너 같은 강조 카드/꽉 찬 파란 CTA 를 걷어내고, 앱 본체 카드(흰 바탕 · 1px 선)와
-  // 같은 톤의 카드로 정리했다(실사용자 피드백: "색감 때문에 광고인 줄 알았다").
-  // 데이터는 내 조건 탭의 스펙업 추천·시트와 완전히 같은 specupResult() 한 곳에서만 가져온다(가짜 "+N곳" 숫자 0).
+  // ---------- 홈 스펙업 카드 (v8.4 · 흰 카드 + SPEC UP 엠블럼 + 실측 자격증 칩 전용) ----------
+  // v8.1 담백한 흰 카드 톤은 유지하고, 승인된 SPEC UP 엠블럼을 얹은 카드로 정리했다.
+  //   · 상단: 엠블럼(specup-emblem.png) + '자격증 1개 더 따면' / '바로 열리는 공고가 더 생겨요' + '43공고 기준' 필
+  //   · 구분선 아래: 실제 specupResult() 후보 자격증 칩만(가짜 자격증·공고 미리보기 줄 없음). 칩을 누르면
+  //     그 자격증의 '열리는 공고' 바텀시트(specupSheetHtml)가 바로 열린다.
+  //   · 조건 미설정: 정직한 안내 1줄 + 설정 버튼 · 0건: 정직한 1줄(가짜 "+N곳" 숫자 0).
+  // 데이터는 내 조건 탭의 스펙업 추천·시트와 완전히 같은 specupResult() 한 곳에서만 가져온다.
+  function specupChipLabel(name) {
+    // 칩에 보이는 짧은 이름만 줄인다('1종 대형 운전면허' → '1종 대형'). data-name·시트 제목·aria-label 은 전체 명칭 그대로.
+    var m = /^(.+) 운전면허$/.exec(name || '');
+    return m ? m[1] : (name || '');
+  }
+  function specupHeroTopHtml(postings) {
+    var h = [];
+    h.push('<div class="spc-top">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.4" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
+    h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
+    h.push('</div>');
+    h.push('<div class="spc-div" aria-hidden="true"></div>');
+    return h.join('');
+  }
   function specupHeroHtml() {
     var postings = META.counts.postings;
     var h = [];
     if (!state.profileSet) {
-      // ① 조건 미설정(먼저 둘러보기 후) — 가짜 숫자 없이 네이티브 설정 카드 톤
+      // ① 조건 미설정(먼저 둘러보기 후) — 가짜 숫자 없이 안내 1줄 + 설정 버튼
       h.push('<section class="specup-card specup-card-unset" id="specupHero" aria-label="스펙업">');
-      h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
-      h.push('<div class="spc-row">');
-      h.push('<p class="spc-head">내 조건 설정하고 가능/불가 + 스펙업 확인하기</p>');
+      h.push(specupHeroTopHtml(postings));
+      h.push('<div class="spc-unset-row">');
+      h.push('<p class="spc-unset-line" id="specupHeroHint">내 조건 입력하면 열리는 자격증을 찾아드려요</p>');
       h.push('<button type="button" class="spc-cta" data-action="goto-profile">설정하기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
       h.push('</div>');
       h.push('</section>');
@@ -1016,25 +1036,24 @@
     if (!res.items.length) {
       // ③ 조건 설정 · 0건 — 과장·은폐 없이 정직하게(흰 바탕 · 조용한 1줄)
       h.push('<section class="specup-card specup-card-zero" id="specupHero" aria-label="스펙업">');
-      h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
+      h.push(specupHeroTopHtml(postings));
       h.push('<p class="spc-zero" id="specupHeroZero">현재 스냅샷(' + esc(postings) + '공고)에서는 자격증 1개 추가로 새로 열리는 단위가 없어요</p>');
       h.push('</section>');
       return h.join('');
     }
-    // ② 조건 설정 · 후보 있음 — 1순위 자격증 + 실계산 +N곳 + 상위 최대 3개 칩 + 콤팩트 아웃라인 '열리는 공고 보기 ▸'
-    var top = res.items[0];
+    // ② 조건 설정 · 후보 있음 — 실측 후보 자격증 칩(최대 3개)만. 공고 미리보기 줄은 넣지 않는다.
     var chips = res.items.slice(0, 3);
-    h.push('<section class="specup-card" id="specupHero" aria-label="스펙업">');
-    h.push('<div class="spc-top"><span class="spc-badge">스펙업</span></div>');
-    h.push('<p class="spc-head"><b class="spc-lic">' + esc(top.name) + '</b> 하나만 더 따면 <b class="spc-n">+' + top.count + '곳</b> 더 열려요</p>');
+    h.push('<section class="specup-card specup-card-matched" id="specupHero" aria-label="스펙업">');
+    h.push(specupHeroTopHtml(postings));
     h.push('<div class="spc-chips" role="group" aria-label="스펙업 후보 자격증">');
-    chips.forEach(function (it, i) {
-      h.push('<button type="button" class="spc-chip' + (i === 0 ? ' top' : '') + '" data-action="specup-open" data-name="' + esc(it.name) + '">' + esc(it.name) + ' <b>+' + it.count + '곳</b></button>');
+    chips.forEach(function (it) {
+      h.push('<button type="button" class="spc-chip" data-action="specup-open" data-name="' + esc(it.name) + '" aria-label="' + esc(it.name) + ' +' + it.count + '곳 열리는 공고 보기">'
+        + '<span class="spc-chip-label">' + esc(specupChipLabel(it.name)) + '</span>'
+        + '<span class="spc-chip-count">+' + it.count + '곳</span>'
+        + '<span class="spc-chip-arrow" aria-hidden="true">›</span></button>');
     });
     h.push('</div>');
-    h.push('<div class="spc-actions">');
-    h.push('<button type="button" class="spc-cta" data-action="specup-open" data-name="' + esc(top.name) + '">열리는 공고 보기 <span class="spc-arrow" aria-hidden="true">▸</span></button>');
-    h.push('</div>');
+    h.push('<p class="spc-hint">자격증을 누르면 열리는 공고 시트가 바로 열립니다</p>');
     h.push('</section>');
     return h.join('');
   }

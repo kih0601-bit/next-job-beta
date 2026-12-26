@@ -644,7 +644,9 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
   max-height:230px; overflow-y:auto;
 }
 .sheet-actions{display:flex; gap:8px; margin-top:12px;}
-.sheet-actions .act-btn{flex:1;}
+.sheet-actions .act-btn{flex:1; min-width:0; padding:0 8px;}
+/* v8.4: 스펙업 시트의 긴 자격증명('1종 대형 운전면허 자격증에 추가')이 한 줄로 들어가도록 주 버튼에 넓은 비중 */
+.sheet-actions .act-btn.primary[data-action="specup-add"]{flex:1.6; letter-spacing:-0.03em; white-space:nowrap;}
 .eval-table{width:100%; border-collapse:collapse; margin-top:10px; font-size:12px;}
 .eval-table th, .eval-table td{padding:7px 6px; border-bottom:1px solid var(--line-soft); text-align:left; vertical-align:top;}
 .eval-table th{width:40%; color:var(--muted); font-weight:600; font-size:11.5px;}
@@ -713,47 +715,51 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .nara-empty{margin-top:6px;}
 .nara-foot{padding:10px 16px 2px; font-size:10.5px; color:var(--muted); line-height:1.5;}
 
-/* ---------- 홈 스펙업 카드 (v8.1 · 앱 본체 카드와 통일된 담백한 흰색 카드 · 광고 배너 톤 제거) ---------- */
+/* ---------- 홈 스펙업 카드 (v8.4 · 흰 카드 + SPEC UP 엠블럼 + 실측 자격증 칩 전용) ---------- */
 .specup-card{
-  margin:10px 14px 0; padding:11px 13px 12px; border-radius:18px;
-  background:var(--white); border:1px solid #E2E8F0; box-shadow:none;
+  margin:10px 14px 0; padding:12px 13px 13px; border-radius:18px;
+  background:var(--white); border:1px solid #E2E8F0;
+  box-shadow:0 1px 2px rgba(15,23,42,.04), 0 8px 18px -10px rgba(15,23,42,.12);
 }
-.spc-top{display:flex; align-items:center; gap:6px; min-width:0;}
-.spc-badge{
-  flex:none; display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:7px;
-  background:var(--green-soft); color:var(--green); font-size:10.5px; font-weight:800; letter-spacing:-0.01em; line-height:1;
+.spc-top{display:flex; align-items:center; gap:8px; min-width:0;}
+.spc-emblem{flex:none; display:block; height:62px; width:auto; max-width:120px; object-fit:contain; margin-left:-4px;}
+.spc-copy{flex:1; min-width:0;}
+.spc-title{margin:0; font-size:15.5px; font-weight:800; letter-spacing:-0.03em; line-height:1.25; color:var(--ink); word-break:keep-all;}
+.spc-sub{margin-top:2px; font-size:12px; font-weight:600; letter-spacing:-0.02em; line-height:1.35; color:var(--muted); word-break:keep-all;}
+.spc-base{
+  flex:none; align-self:flex-start; display:inline-flex; align-items:center; height:23px; padding:0 8px; border-radius:999px;
+  background:var(--fill); color:var(--sub); font-size:10.5px; font-weight:700; letter-spacing:-0.01em; line-height:1; white-space:nowrap;
+  font-variant-numeric:tabular-nums;
 }
-.spc-head{margin-top:6px; font-size:15.5px; font-weight:800; letter-spacing:-0.03em; line-height:1.32; color:var(--ink); word-break:keep-all;}
-.spc-head .spc-lic{font-weight:800;}
-.spc-head .spc-n{
-  display:inline-block; font-size:20px; font-weight:800; letter-spacing:-0.04em; line-height:1.05; color:var(--green);
-  font-variant-numeric:tabular-nums; vertical-align:-1px;
-}
-.spc-chips{display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;}
+.spc-div{height:1px; margin:11px 0 12px; background:#E7EBF0;}
+.spc-chips{display:flex; flex-wrap:wrap; gap:8px;}
 .spc-chip{
-  display:inline-flex; align-items:center; gap:4px; max-width:100%; height:28px; padding:0 10px; border-radius:999px;
-  border:1px solid var(--line); background:var(--white); color:var(--sub);
-  font-size:11.5px; font-weight:700; letter-spacing:-0.01em; white-space:nowrap;
+  display:inline-flex; align-items:center; gap:7px; max-width:100%; min-height:44px; padding:0 11px 0 13px; border-radius:12px;
+  border:1px solid #E2E8F0; background:var(--white); color:var(--ink);
+  font-size:14px; font-weight:800; letter-spacing:-0.02em; line-height:1; white-space:nowrap;
+  box-shadow:0 1px 2px rgba(15,23,42,.04);
   transition:border-color 150ms ease, background-color 150ms ease;
 }
-.spc-chip b{color:var(--green); font-weight:800; font-variant-numeric:tabular-nums;}
-.spc-chip.top{border-color:#CBD5E1; color:var(--ink);}
+.spc-chip-label{font-weight:800; color:var(--ink);}
+.spc-chip-count{
+  display:inline-flex; align-items:center; height:23px; padding:0 7px; border-radius:7px;
+  background:var(--red-soft); color:var(--red); font-size:12px; font-weight:800; letter-spacing:-0.01em;
+  font-variant-numeric:tabular-nums;
+}
+.spc-chip-arrow{font-size:14px; font-weight:700; color:var(--faint); line-height:1; margin-left:-2px;}
 .spc-chip:active{background:#F7F8FA;}
-.spc-actions{display:flex; justify-content:flex-end; margin-top:8px;}
+.spc-hint{margin-top:10px; font-size:11.5px; font-weight:500; color:var(--muted); line-height:1.4; word-break:keep-all;}
+.spc-unset-row{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.spc-unset-line{flex:1; min-width:0; font-size:12.5px; font-weight:700; letter-spacing:-0.02em; color:var(--sub); line-height:1.4; word-break:keep-all;}
 .spc-cta{
-  width:auto; height:32px; margin:0; padding:0 11px; border-radius:10px; border:1px solid var(--line); background:var(--white); color:var(--sub);
+  flex:none; width:auto; height:40px; margin:0; padding:0 12px; border-radius:11px; border:1px solid var(--blue-line); background:var(--white); color:var(--blue);
   display:inline-flex; align-items:center; justify-content:center; gap:4px;
-  font-size:12px; font-weight:700; letter-spacing:-0.02em; white-space:nowrap;
+  font-size:12.5px; font-weight:800; letter-spacing:-0.02em; white-space:nowrap;
   transition:background-color 150ms ease;
 }
 .spc-cta:active{background:#F2F4F6;}
-.spc-cta .spc-arrow{font-size:10px; color:var(--muted);}
-.specup-card-unset .spc-row{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:5px;}
-.specup-card-unset .spc-head{margin-top:0; flex:1; min-width:0; font-size:12.5px; font-weight:700; letter-spacing:-0.02em; color:var(--sub); line-height:1.4;}
-.specup-card-unset .spc-cta{flex:none; height:30px; border-color:var(--blue-line); color:var(--blue); font-weight:800;}
-.specup-card-zero{border-color:var(--line);}
-.specup-card-zero .spc-badge{background:var(--fill); color:var(--muted);}
-.spc-zero{margin-top:6px; font-size:12.5px; font-weight:600; color:var(--sub); line-height:1.45; word-break:keep-all;}
+.spc-cta .spc-arrow{font-size:10px; color:var(--blue);}
+.spc-zero{margin-top:0; font-size:12.5px; font-weight:600; color:var(--sub); line-height:1.45; word-break:keep-all;}
 .specup-sec .sec-body{margin-top:6px;}
 .specup-item{border-top:1px solid var(--line-soft); padding:10px 0 8px;}
 .specup-item:first-child{border-top:0; padding-top:2px;}
