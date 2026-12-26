@@ -26,6 +26,19 @@
   var PRO_NOTE_LEAD = '— 표시는 원문 확인이 필요해요. ' + PRO_DETAIL_BODY;
   var PRO_LINK_LABEL = '원문 보기 ↗';
   function isProUnit(u) { return !!u && u.license_flag === 'PRO_LICENSE'; }
+  // v8.5.1 — 근무조건 보기: 빈 칸은 반복 문구 대신 중립 대시 '—' 1개(.pro-dash 재사용), 안내는 상자 상단에 1회만.
+  var WC_DASH_ARIA = '원문 공고 확인 필요';
+  var WC_HEAD_NOTE = '공고문 자동 추출 · ' + PRO_DASH + ' 표시는 원문 확인 필요';
+  // 원문에서 뽑은 줄머리에 이미 글머리 기호(• ※ ○ □ ❍ ▢ ◦ * · - ㅇ 등)가 붙어 있어 CSS 점과 겹친다.
+  // 표시할 때만 줄머리 기호를 떼어 낸다 — 저장 데이터·숫자는 절대 바꾸지 않는다.
+  var WC_BULLET_RE = /^[\s·•○□※\-*❍▢◦❑▪⁃ㆍ･∙‧․⚪∘〇Ÿ]+/;
+  var WC_BULLET_WORD_RE = /^(?:m|ㅇ)\s+/;
+  function cleanWcBullet(t) {
+    var s = String(t == null ? '' : t);
+    var out = s.replace(WC_BULLET_RE, '');
+    if (out === s) out = s.replace(WC_BULLET_WORD_RE, '');
+    return out || s;
+  }
   var EDU_ORDER = ['학력무관', '초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var EDUS = ['초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var REGION_OPTIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
@@ -560,6 +573,7 @@
     buildFeedbackReport: buildFeedbackReport,
     PRO_DASH: PRO_DASH, PRO_DASH_ARIA: PRO_DASH_ARIA, PRO_DASH_NOTE: PRO_DASH_NOTE,
     PRO_NOTE_LEAD: PRO_NOTE_LEAD, PRO_LINK_LABEL: PRO_LINK_LABEL, isProUnit: isProUnit,
+    WC_DASH_ARIA: WC_DASH_ARIA, WC_HEAD_NOTE: WC_HEAD_NOTE, cleanWcBullet: cleanWcBullet,
     onboardingProfile: onboardingProfile, onboardingReady: onboardingReady,
     ONBOARDING_REGION_ALL: ONBOARDING_REGION_ALL, ONBOARDING_CERT_CHIPS: ONBOARDING_CERT_CHIPS, ONBOARDING_EMPLOYMENT: ONBOARDING_EMPLOYMENT
   };
@@ -1012,7 +1026,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.5" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.5.1" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -1025,7 +1039,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.5" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.5.1" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -1393,22 +1407,28 @@
     var wc = p.work_conditions || {};
     var h = [];
     h.push('<div class="wcpanel">');
-    h.push('<div class="wc-head"><b>근무조건 보기</b><span>공고문에서 자동으로 뽑은 내용이에요 · 원문과 함께 확인</span></div>');
+    // v8.5.1 — '— 표시는 원문 확인 필요' 안내는 상자 상단에 1회만(카드 펼침). 상세 화면은 바깥 <h2> 옆에 같은 안내 1회.
+    if (isCard) h.push('<div class="wc-head"><b>근무조건 보기</b><span>' + esc(WC_HEAD_NOTE) + '</span></div>');
     h.push('<div class="wc-grid">');
     WC_LABELS.forEach(function (pair) {
       var key = pair[0], label = pair[1];
       var items = wc[key] || [];
       h.push('<div class="wc-k">' + label + '</div><div class="wc-v">');
+      var hasVal = false;
       if (key === 'employment') {
         var fams = {};
         p.units.forEach(function (u) { if (u.employment_type) fams[u.employment_type] = 1; });
         var famList = Object.keys(fams);
-        if (famList.length) h.push('<li>단위별 고용형태(추출값): ' + esc(famList.join(', ')) + '</li>');
+        if (famList.length) { h.push('<li>단위별 고용형태(추출값): ' + esc(famList.join(', ')) + '</li>'); hasVal = true; }
       }
       if (items.length) {
-        items.forEach(function (t) { h.push('<li>' + esc(t) + '</li>'); });
-      } else if (!(key === 'employment')) {
-        h.push('<li class="none">추출된 문구 없음 — 원문 공고를 확인하세요</li>');
+        // 줄머리 글머리 기호는 표시용으로만 정리(원문 데이터 그대로 · 숫자 불변)
+        items.forEach(function (t) { h.push('<li>' + esc(cleanWcBullet(t)) + '</li>'); });
+        hasVal = true;
+      }
+      if (!hasVal) {
+        // v8.5.1 — 빈 칸 반복 문구를 없애고 중립 대시 '—' 1개(.pro-dash 재사용)만 둔다
+        h.push('<li class="none"><span class="pro-dash" role="img" aria-label="' + esc(WC_DASH_ARIA) + '">' + esc(PRO_DASH) + '</span></li>');
       }
       h.push('</div>');
     });
@@ -1499,7 +1519,7 @@
       : esc('공고문에서 자동 추출한 요건에 로컬 규칙 R0~R10 적용(0토큰) · 추출 ' + (META.model || ''))) + '</li></div>');
     h.push('</div></div></details>');
 
-    h.push('<div class="sec"><h2>근무조건 보기 <small>공고문에서 자동 추출</small></h2><div class="sec-body">');
+    h.push('<div class="sec"><h2>근무조건 보기 <small>' + esc(WC_HEAD_NOTE) + '</small></h2><div class="sec-body">');
     h.push(renderWorkConditions(p, false));
     h.push('</div></div>');
 
