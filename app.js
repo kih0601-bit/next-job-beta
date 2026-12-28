@@ -747,12 +747,13 @@
     return String(a.id || '') < String(b.id || '') ? -1 : 1;
   }
   // opts: { track:'general'|'license_fact', rule:'all'|'teacher'|'pro_license', src:'all'|source, reg:'all'|region,
-  //         q:string, dday:'all'|'today'|'3'|'7'|'30', today:'YYYY-MM-DD' }
+  //         q:string, dday:'all'|'today'|'3'|'7'|'30', today:'YYYY-MM-DD', cats:['특수교사', …] — v8.7.2 내 조건 면허직 직렬 선택(빈 배열 = 전체) }
   function liveFilterJobs(jobs, opts) {
     opts = opts || {};
     var list = jobs || [];
     var track = opts.track || null;
     var rule = opts.rule || 'all', src = opts.src || 'all', reg = opts.reg || 'all';
+    var cats = Array.isArray(opts.cats) ? opts.cats : [];
     var q = licNorm(opts.q || '');
     var ddf = opts.dday || 'all';
     var today = opts.today || todayStr();
@@ -761,7 +762,7 @@
       var j = list[i];
       if (!j) continue;
       if (track && j.track !== track) continue;
-      if (track === 'license_fact') { if (rule !== 'all' && j.rule !== rule) continue; }
+      if (track === 'license_fact') { if (rule !== 'all' && j.rule !== rule) continue; if (cats.length && cats.indexOf(licenseCatOf(j)) === -1) continue; }
       else if (track === 'general') { if (j.rule !== 'default') continue; if (rule !== 'all' && rule !== 'default') continue; }   // 일반 트랙은 일반 공고만
       if (src !== 'all' && j.src !== src) continue;
       if (reg !== 'all' && j.reg !== reg) continue;
@@ -811,6 +812,57 @@
       c[k] = (c[k] || 0) + 1;
     }
     return c;
+  }
+
+  // =====================================================================
+  // v8.7.2 — 면허직 직렬(하위 카테고리) 분류 · 실측 license_fact 데이터 기반 순수 헬퍼
+  //   · 내 조건의 '면허직 포함' 토글 아래에서 직렬 칩으로 고른다(1건 이상 있는 직렬만 노출)
+  //   · 공고 제목·모집분야·구분 문자열만 사용(외부 요청 0 · 데이터에 없는 직렬을 만들지 않는다)
+  // =====================================================================
+  var LIC_CAT_ORDER = ['교사', '특수교사', '유치원/보육', '보건/간호', '영양', '사서', '상담', '약사', '사회복지', '의사', '기타 면허'];
+  function licCatText(j) { return String((j && j.job) || '') + ' ' + String((j && j.title) || ''); }
+  function licCatContext(j) {
+    // '보건.의료' / '보건·의료' 는 병원 공고 대부분에 붙는 광범위 구분이라 직렬 판별에서 뺀다
+    return String((j && j.cat) || '').replace(/보건[.·]의료/g, ' ');
+  }
+  function licCatHasAny(str, words) {
+    for (var i = 0; i < words.length; i++) { if (str.indexOf(words[i]) !== -1) return true; }
+    return false;
+  }
+  var LIC_CAT_DOCTOR_WORDS = ['의사', '의무직', '전문의', '진료과장', '촉탁의', '당직의', '전공의', '임상교수', '전임의', '진료교수', '교수요원', '레지던트', '예진의사', '관리의사', '진료의'];
+  function licenseCatOf(j) {
+    if (!j) return '';
+    var t = licCatText(j), c = licCatContext(j), tc = t + ' ' + c;
+    if (tc.indexOf('특수') !== -1) return '특수교사';
+    if (t.indexOf('약사') !== -1 || t.indexOf('약무') !== -1 || c.indexOf('약무') !== -1) return '약사';
+    if (tc.indexOf('영양') !== -1) return '영양';
+    if (tc.indexOf('사서') !== -1) return '사서';
+    if (tc.indexOf('상담') !== -1) return '상담';
+    if (tc.indexOf('사회복지') !== -1) return '사회복지';
+    if (t.indexOf('간호') !== -1 || t.indexOf('보건교사') !== -1 || c.indexOf('보건교사') !== -1 || t.indexOf('보건직') !== -1 || t.indexOf('보건관리') !== -1 || t.indexOf('보건의료') !== -1) return '보건/간호';
+    if (licCatHasAny(t, LIC_CAT_DOCTOR_WORDS) || c.indexOf('의사직') !== -1 || c.indexOf('진료과장') !== -1) return '의사';
+    if (tc.indexOf('유치원') !== -1 || tc.indexOf('보육') !== -1 || tc.indexOf('에듀케어') !== -1 || tc.indexOf('어린이집') !== -1) return '유치원/보육';
+    return j.rule === 'teacher' ? '교사' : '기타 면허';
+  }
+  function licenseCatCounts(jobs) {
+    return liveCountBy(jobs || [], licenseCatOf);
+  }
+  function licenseCatList(jobs) {
+    // 실측 데이터에 1건 이상 있는 직렬만(0건 빈 칩 금지) · LIC_CAT_ORDER 순서 고정
+    var cnt = licenseCatCounts(jobs), out = [];
+    for (var i = 0; i < LIC_CAT_ORDER.length; i++) {
+      var k = LIC_CAT_ORDER[i];
+      if ((cnt[k] || 0) > 0) out.push({ key: k, count: cnt[k] });
+    }
+    return out;
+  }
+  function sanitizeLicenseCats(arr) {
+    var out = [];
+    if (!Array.isArray(arr)) return out;
+    for (var i = 0; i < arr.length; i++) {
+      if (LIC_CAT_ORDER.indexOf(arr[i]) !== -1 && out.indexOf(arr[i]) === -1) out.push(arr[i]);
+    }
+    return out;
   }
 
   // =====================================================================
@@ -902,6 +954,7 @@
     LIVE_SOURCES: LIVE_SOURCES, LIVE_RULES: LIVE_RULES, LIVE_PAGE_SIZE: LIVE_PAGE_SIZE,
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
+    LIC_CAT_ORDER: LIC_CAT_ORDER, licenseCatOf: licenseCatOf, licenseCatCounts: licenseCatCounts, licenseCatList: licenseCatList, sanitizeLicenseCats: sanitizeLicenseCats,
     PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
     PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
     parsedChunkFileName: parsedChunkFileName, parsedIndexMap: parsedIndexMap,
@@ -1024,9 +1077,18 @@
     FEEDBACK_MEMO: 'njbeta.feedback.memo',
     SPLASH_SESSION: 'njbeta.splashSeen',
     ONBOARD: 'njbeta.onboarding.v1',
-    PRO_LICENSE: 'njbeta.showProLicense.v1',   // v8.2 전문면허직 포함 토글(기본 OFF) — v8.5부터 내 조건 탭 '전문면허직 공고 보기' 단일 스위치
-    LICENSE_FACT: 'njbeta.showLicenseFact.v1'  // v8.6 교사·면허직 포함 토글(기본 OFF) — 내 조건 탭, 홈에 교사·면허직 팩트 탭 노출
+    PRO_LICENSE: 'njbeta.showProLicense.v1',   // v8.2 전문면허직 포함(43공고 판정 피드 — v8.7.2부터 '면허직 포함' 토글에 묶임)
+    LICENSE_FACT: 'njbeta.showLicenseFact.v1', // v8.6 교사·면허직 포함 — v8.7.2부터 내 조건 맨 위 '면허직 포함' 통합 토글
+    LICENSE_CATS: 'njbeta.licenseCats.v1'      // v8.7.2 면허직 직렬 선택(다중 · 빈 배열 = 전체)
   };
+  function loadLicenseCats() {
+    try {
+      var raw = lsGet(LS.LICENSE_CATS);
+      if (!raw) return [];
+      return sanitizeLicenseCats(JSON.parse(raw));
+    } catch (e) { return []; }
+  }
+  function saveLicenseCats() { lsSet(LS.LICENSE_CATS, JSON.stringify(state.licenseCats || [])); }
 
   function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { global.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
@@ -1134,9 +1196,12 @@
     profile: INITIAL_PROFILE.profile,
     profileSet: INITIAL_PROFILE.isSet,   // 첫 방문 = 조건 미설정(false)
     onboardingDone: lsGet(LS.ONBOARD) === '1',   // v8.1: 온보딩(선택 저장 또는 '먼저 둘러보기')을 마쳤으면 다시 안 띄운다
-    showProLicense: lsGet(LS.PRO_LICENSE) === '1',   // v8.2: 전문면허직 포함 토글(기본 OFF) — v8.5: 내 조건 탭 '전문면허직 공고 보기' 단독 스위치
-    showLicenseFact: lsGet(LS.LICENSE_FACT) === '1',  // v8.6: 교사·면허직 포함 토글(기본 OFF) — 내 조건 탭, 홈에 교사·면허직 팩트 탭
-    homeTrack: lsGet(LS.LICENSE_FACT) === '1' ? 'license' : 'general',   // 'general' | 'license' (토글 ON일 때만 홈 탭)
+    // v8.7.2 — 내 조건 맨 위 '면허직 포함' 통합 토글: 43공고 전문면허직(39단위) + 실시간 면허직(611건)을 하나로 묶는다.
+    //   기존 둘 중 하나라도 켜져 있었으면 켜진 것으로 이어받는다.
+    showLicenseFact: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
+    showProLicense: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
+    homeTrack: (lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1') ? 'license' : 'general',   // 'general' | 'license' (토글 ON일 때만 홈 탭)
+    licenseCats: loadLicenseCats(),   // v8.7.2 — 면허직 직렬 선택(다중 · 빈 배열 = 전체 면허직)
     liveG: { q: '', src: 'all', reg: 'all', dday: 'all', limit: LIVE_PAGE_SIZE },
     liveL: { q: '', src: 'all', reg: 'all', dday: 'all', rule: 'all', limit: LIVE_PAGE_SIZE },
     settings: loadSettings(),
@@ -1447,7 +1512,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.0" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.2" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -1460,7 +1525,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.0" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.2" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -1501,10 +1566,15 @@
     if (track === 'license') st.rule = 'all';
   }
   function toggleLicenseFact() {
-    // v8.6 — 내 조건 탭의 '교사·면허직 포함' 스위치(기본 OFF · localStorage njbeta.showLicenseFact.v1)
-    state.showLicenseFact = !state.showLicenseFact;
-    lsSet(LS.LICENSE_FACT, state.showLicenseFact ? '1' : '0');
-    state.homeTrack = state.showLicenseFact ? 'license' : 'general';
+    // v8.7.2 — 내 조건 맨 위 '면허직 포함' 통합 토글(기본 OFF · localStorage njbeta.showLicenseFact.v1 + njbeta.showProLicense.v1)
+    //   예전에 흩어져 있던 ‘전문면허직 포함(43공고 39단위)’과 ‘교사·면허직 포함(실시간 611건)’을 하나로 묶어 함께 켜고 끈다.
+    var on = !state.showLicenseFact;
+    state.showLicenseFact = on;
+    state.showProLicense = on;
+    lsSet(LS.LICENSE_FACT, on ? '1' : '0');
+    lsSet(LS.PRO_LICENSE, on ? '1' : '0');
+    state.homeTrack = on ? 'license' : 'general';
+    if (!on && state.filter === 'pro') state.filter = 'all';
     render();
   }
   function liveBannerText(shortMode) {
@@ -1532,7 +1602,7 @@
     var dcls = 'dday' + (dd.rolling ? ' far' : (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : dd.tone === 'past' ? ' past' : ''));
     var srcName = LIVE_SOURCES[j.src] || j.src;
     var h = [];
-    h.push('<article class="lcard" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="' + esc(j.track) + '" data-rule="' + esc(j.rule) + '">');
+    h.push('<article class="lcard" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="' + esc(j.track) + '" data-rule="' + esc(j.rule) + '"' + (j.track === 'license_fact' ? ' data-lcat="' + esc(licenseCatOf(j)) + '"' : '') + '>');
     h.push('<div class="lc-top">' + orgMarkHtml(j.org, 'xs')
       + '<div class="lc-titles"><span class="lc-org">' + esc(j.org || '기관 미상') + '</span><h3 class="lc-title">' + esc(j.title || '(제목 없음)') + '</h3></div>'
       + '<span class="src-badge src-' + esc(j.src) + '" title="' + esc(srcName) + '">' + esc(srcName) + '</span></div>');
@@ -1560,24 +1630,27 @@
     var st = liveTrackState(track);
     var pool = liveTrackPool(track);
     var isLic = track === 'license';
+    var cats = isLic ? (state.licenseCats || []) : [];
     var filtered = liveFilterJobs(pool, {
       track: isLic ? 'license_fact' : 'general',
       rule: isLic ? (st.rule || 'all') : 'default',
-      src: st.src, reg: st.reg, dday: st.dday, q: st.q, today: today
+      src: st.src, reg: st.reg, dday: st.dday, q: st.q, today: today,
+      cats: cats   // v8.7.2 — 내 조건에서 고른 면허직 직렬(빈 배열 = 전체)
     });
     var total = filtered.length;
     var shown = filtered.slice(0, st.limit);
     var idp = isLic ? 'L' : 'G';
-    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all' || (isLic && st.rule !== 'all'));
+    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all' || (isLic && (st.rule !== 'all' || cats.length > 0)));
     var h = [];
     h.push('<div class="live-meta"><span><b id="live' + idp + 'Shown">' + fmtNum(total) + '</b>건 · 마감 임박순'
       + (st.q ? ' · 검색어 “' + esc(st.q) + '”' : '')
+      + (isLic && cats.length ? ' · 직렬 ' + esc(cats.join('·')) : '')
       + (shown.length < total ? ' · ' + fmtNum(shown.length) + '건 표시' : '') + '</span>'
       + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="' + track + '">필터 초기화</button>' : '')
       + '</div>');
     if (!shown.length) {
       h.push('<div class="live-empty"><b>조건에 맞는 공고가 없어요</b>'
-        + '<span>' + (hasFilter ? '검색어·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.' : '표시할 공고가 없어요.') + '</span>'
+        + '<span>' + (hasFilter ? '검색어·출처·지역·마감' + (isLic && cats.length ? '·직렬' : '') + ' 필터를 바꾸거나 필터 초기화를 눌러 주세요.' : '표시할 공고가 없어요.') + '</span>'
         + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="' + track + '">필터 초기화</button>' : '') + '</div>');
     } else {
       h.push('<div class="live-cards" id="live' + idp + 'Cards">');
@@ -1664,11 +1737,17 @@
     h.push('<div class="live-hrow"><h2 class="live-h">교사·면허직 <small>팩트 모아보기</small></h2><span class="live-count" id="liveLTotal">' + fmtNum(LIVE_N.license) + '건</span></div>');
     h.push('<div class="live-sub">교사 <b id="liveLTeacherN">' + fmtNum(LIVE_N.teacher) + '</b> · 전문면허직 <b id="liveLProN">' + fmtNum(LIVE_N.pro) + '</b> · 공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + '</div>');
     h.push('<div class="live-honest">임의 판정 없이 <b>공고 정보만</b> 보여 드려요 — 첨부 공고문은 아직 판독하지 않았어요. 자격 요건은 원문 공고에서 확인하세요.</div>');
+    // v8.7.2 — 내 조건에서 고른 면허직 직렬이 있으면 이 탭의 목록에 적용된 상태를 보여 주고, 여기서 해제할 수 있다
+    if ((state.licenseCats || []).length) {
+      h.push('<div class="lic-active" id="liveLCatActive">내 조건 직렬 선택: <b>' + esc(state.licenseCats.join(' · ')) + '</b>'
+        + ' <button type="button" class="link-btn" data-action="license-cat-clear">직렬 선택 해제</button></div>');
+    }
     h.push('</div>');
     h.push(renderLicenseRuleChips());
     h.push(renderLiveFilters('license'));
     h.push('<div id="liveLListWrap">' + liveListWrapHtml('license') + '</div>');
-    h.push('<div class="live-foot">교사·면허직 ' + fmtNum(LIVE_N.license) + '건 — 첨부 공고문 판독 전 목록 · 임의 판정 없음 · 외부 요청 없음</div>');
+    h.push('<div class="live-foot">교사·면허직 ' + fmtNum(LIVE_N.license) + '건 — 첨부 공고문 판독 전 목록 · 임의 판정 없음 · 외부 요청 없음'
+      + ((state.licenseCats || []).length ? ' · 내 조건 직렬 ' + esc(state.licenseCats.join('·')) + '만 표시' : '') + '</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -1970,7 +2049,7 @@
         var hiddenPro = 0;
         for (var hi = 0; hi < p.units.length; hi++) if (isProUnit(p.units[hi]) && !state.openExcludedLocal[p.id]) hiddenPro++;
         h.push('<div class="hidden-note"><span>이 공고의 모집단위 ' + pc.total + '건은 모두 전문면허직·면허 확인 필요로 기본 목록에서 숨겨져 있습니다.'
-          + (hiddenPro ? ' 내 조건 탭의 ‘전문면허직 공고 보기’를 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
+          + (hiddenPro ? ' 내 조건 맨 위의 ‘면허직 포함’을 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
           + '<button type="button" data-action="toggle-excluded" data-pid="' + esc(p.id) + '">제외 단위 보기</button></div>');
       }
 
@@ -2202,7 +2281,7 @@
     if (isProUnit(u)) {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '‘' + esc(PRO_DASH) + '’ 표시는 ' + esc(PRO_DASH_ARIA) + '라는 뜻이에요. 전문의 과목·임상경력 등 세부 요건이 많아 지원 가능 여부를 임의 판정하지 않고 원문 확인을 안내합니다. '
-        + '기본 목록에서는 숨겨지며, 내 조건 탭의 “전문면허직 공고 보기” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
+        + '기본 목록에서는 숨겨지며, 내 조건 맨 위의 “면허직 포함” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
     } else if (u.license_flag === 'CHECK_REQUIRED') {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '기본 목록에서는 숨겨지며, 홈 공고 카드의 “제외 단위 보기”로 열어 볼 수 있습니다.</div></div></div>');
@@ -2801,11 +2880,43 @@
   // ---------- 내 조건 ----------
   // 필수/선택 칩 — 판정 규칙(judgeRules R1~R10)이 그 값을 실제로 쓰는지로만 나눈다.
   function rqChip(kind) { return '<em class="rq-chip ' + (kind === '필수' ? 'req' : 'opt') + '">' + kind + '</em>'; }
+  // v8.7.2 — 내 조건 맨 위 '면허직 포함' 통합 토글(전문면허직 + 교사·면허직을 하나로)
+  //   OFF: 일반직 중심. ON: 바로 아래에 실측 데이터에 1건 이상 있는 직렬 칩이 펼쳐진다(다중 선택 · 전체 면허직).
+  function renderLicenseUnifiedSection() {
+    var on = !!state.showLicenseFact;
+    var cats = licenseCatList(LIVE_LICENSE);
+    var total = LIVE_N.license;
+    var chosen = (state.licenseCats || []).filter(function (c) { return cats.some(function (x) { return x.key === c; }); });
+    var h = [];
+    h.push('<div class="sec license-fact-sec license-unified-sec" id="licenseFactSec"><h2>면허직 <small>교사·특수교사·보건/간호·약사 등 직렬별로 모아보기</small></h2><div class="sec-body">');
+    h.push('<div class="toggle-row"><div class="t-text"><b>면허직 포함 (' + esc(fmtNum(total)) + ')</b><span>교사 ' + esc(fmtNum(LIVE_N.teacher)) + ' · 전문면허직 ' + esc(fmtNum(LIVE_N.pro)) + ' — 켜면 바로 아래에서 어떤 직렬을 볼지 고를 수 있어요</span></div>'
+      + '<button type="button" class="switch' + (on ? ' on' : '') + '" id="licenseFactToggle" data-action="toggle-license-fact" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="면허직 포함"></button></div>');
+    if (on) {
+      h.push('<div class="lic-cats" id="licenseCats">');
+      h.push('<div class="lic-cats-head"><b>어떤 직렬을 볼까요?</b><span>여러 개 고를 수 있어요 · 공고 실측 기준</span></div>');
+      h.push('<div class="lic-cat-grid" id="licenseCatChips" role="group" aria-label="면허직 직렬 선택">');
+      h.push('<button type="button" class="lic-cat' + (!chosen.length ? ' on' : '') + '" data-action="license-cat" data-cat="all" aria-pressed="' + (!chosen.length ? 'true' : 'false') + '">전체 면허직 <span class="cnt">' + fmtNum(total) + '</span></button>');
+      cats.forEach(function (c) {
+        var sel = chosen.indexOf(c.key) !== -1;
+        h.push('<button type="button" class="lic-cat' + (sel ? ' on' : '') + '" data-action="license-cat" data-cat="' + esc(c.key) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' + esc(c.key) + ' <span class="cnt">' + fmtNum(c.count) + '</span></button>');
+      });
+      h.push('</div>');
+      h.push('<div class="fhint lic-cat-hint" id="licenseCatHint">' + (chosen.length
+        ? '고른 직렬: <b>' + esc(chosen.join(' · ')) + '</b> — 홈 면허직 탭에서 이 직렬 공고만 모아 보여요.'
+        : '직렬을 고르지 않으면 전체 면허직 ' + fmtNum(total) + '건을 보여요.') + '</div>');
+      h.push('</div>');
+    }
+    h.push('<div class="fhint" id="licenseFactNote">켜면 홈에 교사·면허직 탭(' + esc(fmtNum(total)) + '건: 교사 ' + esc(fmtNum(LIVE_N.teacher)) + ' · 전문면허직 ' + esc(fmtNum(LIVE_N.pro)) + ')이 열려요. 공공데이터포털 공식 OpenAPI 4종 ' + esc(LIVE_N.snapshot) + ' 실시간 목록이며, 첨부 공고문은 판독하지 않아 지원 가능/불가 판정 없이 팩트만 보여요. 일반 공고·스펙업 추천에는 섞이지 않아요.</div>');
+    h.push('</div></div>');
+    return h.join('');
+  }
   function renderProfile() {
     var el = $('screen-profile');
     var p = state.profile;
     var h = [];
     h.push('<div class="page-head"><h1>내 조건</h1><p>바꾸면 홈의 공고 판정이 바로 바뀌어요.</p></div>');
+    // v8.7.2 — 흩어졌던 ‘전문면허직 포함’·‘교사·면허직 포함’ 토글을 ‘면허직 포함’ 하나로 묶어 내 조건 맨 위에 둔다.
+    h.push(renderLicenseUnifiedSection());
     if (!state.profileSet) {
       h.push('<div class="unset-note">아직 내 조건이 없어요. 아래에서 직접 입력하거나 <b>예시로 체험</b>해 보세요. 조건을 바꾸면 내 조건으로 저장돼요.</div>');
     }
@@ -2871,7 +2982,7 @@
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
     var cc = certCatalogCounts();
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요 — Q-Net 국가기술자격 ' + cc.qnet + '종(기술사·기능장·기사·산업기사·기능사·서비스 분야, 2026-12-28 큐넷 공개 목록 542종 + 2025-12-31 공공데이터포털 공식 파일 513종 합집합) · 과거·통합 자격 ' + cc.legacy + '종 · 운전면허 ' + cc.driver + '종 · 특수교사 교원자격 ' + cc.teacher + '종 · 기타 자격·면허 ' + cc.other + '종. 의사·약사·간호사·변호사 등 전문면허 ' + cc.pro + '종은 이 목록에 나오지 않아요(아래 ‘전문면허직 공고 보기’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 검색어 그대로 <b>‘직접 추가’</b>로 담을 수 있어요.</div>');
+    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요 — Q-Net 국가기술자격 ' + cc.qnet + '종(기술사·기능장·기사·산업기사·기능사·서비스 분야, 2026-12-28 큐넷 공개 목록 542종 + 2025-12-31 공공데이터포털 공식 파일 513종 합집합) · 과거·통합 자격 ' + cc.legacy + '종 · 운전면허 ' + cc.driver + '종 · 특수교사 교원자격 ' + cc.teacher + '종 · 기타 자격·면허 ' + cc.other + '종. 의사·약사·간호사·변호사 등 전문면허 ' + cc.pro + '종은 이 목록에 나오지 않아요(맨 위 ‘면허직 포함’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 검색어 그대로 <b>‘직접 추가’</b>로 담을 수 있어요.</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -2885,21 +2996,7 @@
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
-    // 전문면허직 공고 보기 — v8.5: 홈 상단 토글을 내 조건 탭으로 이동(단일 스위치 · 기본 OFF · localStorage njbeta.showProLicense.v1)
-    h.push('<div class="sec pro-license-sec" id="proLicenseSec"><h2>전문면허직 공고 보기</h2><div class="sec-body">');
-    h.push('<div class="toggle-row"><div class="t-text"><b>전문면허직 포함 (' + esc(META.counts.pro_license_units) + ')</b><span>의사·약사·간호사 등 — 임의 판정 없이 ‘' + esc(PRO_DASH) + '’(' + esc(PRO_DASH_ARIA) + ') 표시로만 보여요</span></div>'
-      + '<button type="button" class="switch' + (state.showProLicense ? ' on' : '') + '" id="proToggle" data-action="toggle-pro-license" role="switch" aria-checked="' + (!!state.showProLicense) + '" aria-label="전문면허직 포함"></button></div>');
-    h.push('<div class="fhint" id="proToggleNote">켜면 홈 목록에 전문면허직 ' + esc(META.counts.pro_license_units) + '단위가 일반 자격증과 별도로 함께 표시돼요. 일반 자격증 검색·스펙업 추천에는 섞이지 않고, 지원 가능/불가 판정 없이 ‘' + esc(PRO_DASH) + '’로만 보여요.</div>');
-    h.push('</div></div>');
-
-    // 교사·면허직 포함 — v8.6: 내 조건 탭의 두 번째 투트랙 스위치(기본 OFF · localStorage njbeta.showLicenseFact.v1)
-    //   실시간 공식 목록의 license_fact(교사·전문면허직 611건)를 홈 '교사·면허직' 팩트 전용 탭으로만 연다(임의 판정 없음).
-    h.push('<div class="sec license-fact-sec" id="licenseFactSec"><h2>교사·면허직 공고 보기</h2><div class="sec-body">');
-    h.push('<div class="toggle-row"><div class="t-text"><b>교사·면허직 포함 (' + esc(fmtNum(LIVE_N.license)) + ')</b><span>교사 ' + esc(fmtNum(LIVE_N.teacher)) + ' · 전문면허직 ' + esc(fmtNum(LIVE_N.pro)) + ' — 임의 판정 없이 공고 정보(기관·지역·마감·원문 링크)만 보여요</span></div>'
-      + '<button type="button" class="switch' + (state.showLicenseFact ? ' on' : '') + '" id="licenseFactToggle" data-action="toggle-license-fact" role="switch" aria-checked="' + (!!state.showLicenseFact) + '" aria-label="교사·면허직 포함"></button></div>');
-    h.push('<div class="fhint" id="licenseFactNote">켜면 홈에 교사·면허직 탭(' + esc(fmtNum(LIVE_N.license)) + '건: 교사 ' + esc(fmtNum(LIVE_N.teacher)) + ' · 전문면허직 ' + esc(fmtNum(LIVE_N.pro)) + ')이 열려요. 공공데이터포털 공식 OpenAPI 4종 ' + esc(LIVE_N.snapshot) + ' 실시간 목록이며, 첨부 공고문은 판독하지 않아 지원 가능/불가 판정 없이 팩트만 보여요. 일반 공고·스펙업 추천에는 섞이지 않아요.</div>');
-    h.push('</div></div>');
-
+    // v8.7.2 — 아래 두 섹션(전문면허직 공고 보기 · 교사·면허직 공고 보기)은 내 조건 맨 위 ‘면허직 포함’ 하나로 통합했다.
     h.push('<div class="profile-foot"><button type="button" class="ghost-btn" data-action="profile-reset">조건 비우기</button><button type="button" class="ghost-btn go" data-action="goto-home">피드 보기 →</button></div>');
     h.push('<div class="foot-note">내 조건은 이 브라우저에만 저장돼요. 서버로 보내지 않아요.</div>');
     el.innerHTML = h.join('');
@@ -3377,7 +3474,7 @@
     h.push('</div>');
     h.push('<table class="eval-table">');
     h.push('<tr><th>수집 기준</th><td>2026-12-25 스냅샷 · ' + cn.postings + '공고 · ' + cn.units + '모집단위 (텍스트 공고문)</td></tr>');
-    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 내 조건 ‘전문면허직 공고 보기’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
+    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 내 조건 ‘면허직 포함’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
     h.push('<tr><th>판정 정확도 (4가지 판정)</th><td>' + (ev.verdict_accuracy * 100).toFixed(2) + '% (' + ev.verdict_correct + '/' + ev.verdict_pairs + ')</td></tr>');
     h.push('<tr><th>모집단위 인식</th><td>F1 ' + (ev.unit_f1 * 100).toFixed(2) + '% (재현율 ' + (ev.unit_recall * 100).toFixed(2) + '% · 정밀도 ' + (ev.unit_precision * 100).toFixed(2) + '% · ' + ev.matched + '/' + ev.gt_units + ')</td></tr>');
     h.push('<tr><th>위험한 오판</th><td>지원 가능 오판 ' + ev.M2 + '건 · 불가→조건부 ' + ev.M3 + '건 · 양성 누락 ' + ev.M1 + '건</td></tr>');
@@ -3388,10 +3485,10 @@
     h.push('<ul class="note-list">');
     (META.honesty_notes || []).forEach(function (n) { h.push('<li>' + esc(n) + '</li>'); });
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 확대 예정.</li>');
-    h.push('<li><b>실시간 공식 목록(교사·면허직 포함)</b>: 공공데이터포털 OpenAPI 4종에서 ' + esc(LIVE_N.snapshot) + '에 수집한 활성 공고 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ') 중 일반 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건은 첨부 공고문까지 판독해 요건을 정리했고(판정 아님), 나머지는 첨부 공고문을 아직 판독하지 않아 <b>공고 목록 · 원문 확인</b>으로만 표시합니다. 내 조건 탭의 <b>교사·면허직 포함</b> 토글(기본 OFF)을 켜면 홈에 교사·면허직 팩트 전용 탭이 열리며 임의 판정은 하지 않습니다. 일반 공고·스펙업 추천에는 섞이지 않습니다.</li>');
+    h.push('<li><b>실시간 공식 목록(교사·면허직 포함)</b>: 공공데이터포털 OpenAPI 4종에서 ' + esc(LIVE_N.snapshot) + '에 수집한 활성 공고 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ') 중 일반 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건은 첨부 공고문까지 판독해 요건을 정리했고(판정 아님), 나머지는 첨부 공고문을 아직 판독하지 않아 <b>공고 목록 · 원문 확인</b>으로만 표시합니다. 내 조건 맨 위의 <b>면허직 포함</b> 토글(기본 OFF)을 켜면 홈에 교사·면허직 팩트 전용 탭이 열리고, 바로 아래 직렬 칩(교사·특수교사·보건/간호·약사 등 실측 1건 이상인 직렬)으로 좁혀 볼 수 있으며 임의 판정은 하지 않습니다. 일반 공고·스펙업 추천에는 섞이지 않습니다.</li>');
     h.push('<li><b>급여</b>: 서울교육일자리포털은 API 급여 금액이 0(미제공)으로만 내려와 급여를 표시하지 않습니다(원문 확인). 클린아이에서 확인된 양수 급여만 표시하며, 금액이 없는 값은 표시하지 않습니다.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
-    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 탭의 ‘전문면허직 공고 보기’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
+    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 맨 위의 ‘면허직 포함’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
     h.push('<li>근무조건은 공고문 원문에서 정리한 내용이라 누락·오류가 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
     h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
     h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
@@ -3699,13 +3796,31 @@
     else if (action === 'set-disability') { markCustom(); state.profile.disability = el.dataset.val; saveProfile(); render(); }
     else if (action === 'set-veteran') { markCustom(); state.profile.veteran = el.dataset.val; saveProfile(); render(); }
     else if (action === 'toggle-pro-license') {
-      // v8.5 — 내 조건 탭의 '전문면허직 공고 보기' 스위치가 이 상태 하나만 바꾼다(단일 소스 · localStorage njbeta.showProLicense.v1)
-      state.showProLicense = !state.showProLicense;
-      lsSet(LS.PRO_LICENSE, state.showProLicense ? '1' : '0');
-      if (!state.showProLicense && state.filter === 'pro') state.filter = 'all';
-      render();
+      // v8.7.2 — 예전 ‘전문면허직 포함’ 단독 토글은 내 조건 맨 위 ‘면허직 포함’ 통합 토글로 합쳤다(호환용 별칭)
+      toggleLicenseFact();
     }
     else if (action === 'toggle-license-fact') { toggleLicenseFact(); }
+    else if (action === 'license-cat') {
+      // v8.7.2 — 면허직 직렬 칩(다중 선택 · 'all' = 전체로 초기화)
+      var lcval = el.dataset.cat || 'all';
+      if (lcval === 'all') {
+        state.licenseCats = [];
+      } else {
+        var curCats = (state.licenseCats || []).slice();
+        var cidx = curCats.indexOf(lcval);
+        if (cidx === -1) curCats.push(lcval); else curCats.splice(cidx, 1);
+        state.licenseCats = sanitizeLicenseCats(curCats);
+      }
+      saveLicenseCats();
+      state.liveL.limit = LIVE_PAGE_SIZE;
+      render();
+    }
+    else if (action === 'license-cat-clear') {
+      state.licenseCats = [];
+      saveLicenseCats();
+      state.liveL.limit = LIVE_PAGE_SIZE;
+      render();
+    }
     else if (action === 'home-track') {
       state.homeTrack = el.dataset.track === 'license' ? 'license' : 'general';
       render();
@@ -3723,6 +3838,7 @@
       state.liveL.limit = LIVE_PAGE_SIZE;
       render();
     }
+    // v8.7.2 — (아래는 변경 없음) 실시간 목록 필터 초기화 때 내 조건 직렬 선택은 유지한다(위 ‘직렬 선택 해제’로만 해제).
     else if (action === 'live-reset') {
       resetLiveFilters(el.dataset.track === 'license' ? 'license' : 'general');
       render();

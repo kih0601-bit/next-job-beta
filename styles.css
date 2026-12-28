@@ -1080,6 +1080,23 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .sec-div.judged-sec-div b{font-size:13px;}
 .sec-div.judged-sec-div span{font-size:10.5px;}
 
+/* ---------- v8.7.2 면허직 포함 통합 토글 · 직렬 선택 칩(내 조건 맨 위) ---------- */
+.license-unified-sec{border-color:var(--blue-line); background:linear-gradient(180deg,#F7FAFF 0%,var(--white) 46%);}
+.license-unified-sec .toggle-row .t-text b{font-size:13px;}
+.lic-cats{margin-top:10px; padding:10px 10px 9px; border:1px solid var(--blue-line); border-radius:14px; background:var(--white);}
+.lic-cats-head{display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-bottom:8px;}
+.lic-cats-head b{font-size:12px; font-weight:800; color:var(--ink); letter-spacing:-0.01em;}
+.lic-cats-head span{font-size:10px; color:var(--muted); white-space:nowrap;}
+.lic-cat-grid{display:flex; flex-wrap:wrap; gap:6px;}
+.lic-cat{display:inline-flex; align-items:center; gap:4px; height:32px; padding:0 11px; border-radius:999px; border:1px solid var(--line); background:var(--white); font-size:12px; font-weight:700; color:var(--sub); white-space:nowrap; transition:background 140ms ease, color 140ms ease, border-color 140ms ease;}
+.lic-cat .cnt{font-size:11px; font-weight:800; color:var(--muted); font-variant-numeric:tabular-nums;}
+.lic-cat.on{background:var(--blue); border-color:var(--blue); color:#fff;}
+.lic-cat.on .cnt{color:rgba(255,255,255,.86);}
+.lic-cat-hint{margin-top:8px;}
+.lic-active{margin-top:8px; padding:8px 10px; border:1px solid var(--blue-line); border-radius:12px; background:var(--blue-soft); font-size:11.5px; color:var(--sub); line-height:1.45;}
+.lic-active b{color:var(--ink); font-weight:800;}
+.lic-active .link-btn{margin-left:4px;}
+
 /* ---------- 접근성: 모션 줄이기 ---------- */
 @media (prefers-reduced-motion: reduce){
   *, *::before, *::after{animation:none !important; transition:none !important; scroll-behavior:auto !important;}
@@ -1089,4 +1106,5 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
   .onboarding{animation:none !important;}
   .ob-chip, .ob-cta, .ob-skip{transition:none !important;}
   .sp-open{animation:none !important;}
+  .lic-cat{transition:none !important;}
 }
