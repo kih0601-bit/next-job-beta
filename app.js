@@ -632,18 +632,75 @@
     return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
   function decodeLive(raw) {
-    if (!raw || !Array.isArray(raw.cols) || !Array.isArray(raw.jobs)) return { meta: {}, cols: [], jobs: [], parsed: {} };
+    if (!raw || !Array.isArray(raw.cols) || !Array.isArray(raw.jobs)) return { meta: {}, cols: [], jobs: [], parsed: {}, parsedIndex: [] };
     var cols = raw.cols, rows = raw.jobs, out = new Array(rows.length);
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], o = {};
       for (var j = 0; j < cols.length; j++) o[cols[j]] = r[j];
       out[i] = o;
     }
-    return { meta: raw.meta || {}, cols: cols, jobs: out, parsed: (raw.parsed && typeof raw.parsed === 'object' && !Array.isArray(raw.parsed)) ? raw.parsed : {} };
+    // v8.7 분리 저장: 판독 상세는 live_jobs.js 에 없다(parsed_index = 청크별 key 목록, 실제 레코드는 지연 로드 청크).
+    var parsedIndex = Array.isArray(raw.parsed_index) ? raw.parsed_index : [];
+    return { meta: raw.meta || {}, cols: cols, jobs: out, parsed: (raw.parsed && typeof raw.parsed === 'object' && !Array.isArray(raw.parsed)) ? raw.parsed : {}, parsedIndex: parsedIndex };
   }
   // v8.7 — 첨부 공고문 판독 결과(parsed) 순수 헬퍼
   var PARSED_FIELD_ORDER = ['모집분야', '채용인원', '학력', '경력', '필수 자격증', '지역', '급여/보수', '근무시간', '접수마감'];
   var PARSED_STATUS = { OK: '확인됨', NEED: '원문 확인 필요', API: 'API 메타로 보완' };
+  var PARSED_CHUNK_VERSION = 2;
+  var PARSED_CHUNK_PREFIX = 'live_parsed_';
+  function parsedChunkFileName(idx) { return PARSED_CHUNK_PREFIX + (idx + 1) + '.js'; }
+  function parsedIndexMap(parsedIndex) {
+    // parsed_index[[id…], …] → { id: 청크 인덱스 0-based }
+    var m = {};
+    for (var i = 0; i < (parsedIndex || []).length; i++) {
+      var ids = parsedIndex[i] || [];
+      for (var j = 0; j < ids.length; j++) m[ids[j]] = i;
+    }
+    return m;
+  }
+  function decodeParsedNeed(n) {
+    var o = { value: String(n[0]) };
+    if (n[1]) o.note = String(n[1]);
+    return o;
+  }
+  function decodeParsedRecord(arr) {
+    // v2 축약 레코드 [batch, flags(1=synthetic), notes[], 필드 9개] → 앱이 읽는 구 형태 객체
+    if (!Array.isArray(arr) || arr.length !== 3 + PARSED_FIELD_ORDER.length) throw new Error('bad parsed record');
+    var flags = arr[1] | 0, rec = { batch: String(arr[0] || '') };
+    if (flags & 1) rec.synthetic = true;
+    if (Array.isArray(arr[2]) && arr[2].length) rec.notes = arr[2].map(String);
+    var fields = {};
+    for (var i = 0; i < PARSED_FIELD_ORDER.length; i++) {
+      var fr = arr[3 + i] || [], code = fr[0], f = {};
+      if (code === 0) {
+        if (!Array.isArray(fr[1])) throw new Error('bad confirmed field');
+        f.status = PARSED_STATUS.OK;
+        f.items = fr[1].map(function (it) { return { value: String(it[0]), quote: String(it[1]) }; });
+        if (fr[2] && fr[2].length) f.need = fr[2].map(decodeParsedNeed);
+      } else if (code === 2) {
+        f.status = PARSED_STATUS.API; f.items = [];
+        if (fr[1]) f.api_meta_fallback = String(fr[1]);
+      } else if (code === 1) {
+        f.status = PARSED_STATUS.NEED; f.items = [];
+        if (fr[1] && fr[1].length) f.need = fr[1].map(decodeParsedNeed);
+      } else {
+        throw new Error('bad parsed field code');
+      }
+      fields[PARSED_FIELD_ORDER[i]] = f;
+    }
+    rec.fields = fields;
+    return rec;
+  }
+  function decodeParsedChunk(raw) {
+    // live_parsed_N.js 값({v:2, records:{id:[…]}}) → { id: 구 형태 레코드 }
+    var out = {};
+    if (!raw || raw.v !== PARSED_CHUNK_VERSION || !raw.records || typeof raw.records !== 'object') return out;
+    for (var id in raw.records) {
+      if (!Object.prototype.hasOwnProperty.call(raw.records, id)) continue;
+      try { out[id] = decodeParsedRecord(raw.records[id]); } catch (e) { /* 손상 레코드는 제외 */ }
+    }
+    return out;
+  }
   function parsedFields(rec) {
     // 레코드의 fields 를 9필드 고정 순서로 정리(없는 필드는 원문 확인 필요로 방어)
     var f = (rec && rec.fields) || {}, out = [];
@@ -845,7 +902,10 @@
     LIVE_SOURCES: LIVE_SOURCES, LIVE_RULES: LIVE_RULES, LIVE_PAGE_SIZE: LIVE_PAGE_SIZE,
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
-    PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary
+    PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
+    PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
+    parsedChunkFileName: parsedChunkFileName, parsedIndexMap: parsedIndexMap,
+    decodeParsedRecord: decodeParsedRecord, decodeParsedChunk: decodeParsedChunk
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -881,11 +941,16 @@
   }
 
   // v8.6 — 실시간 공식 OpenAPI 목록(active_jobs.json → live_jobs.js)
+  //   v8.7 분리: live_jobs.js = 목록 + parsed_index(청크별 key) · 판독 상세는 live_parsed_N.js (볼 때만 지연 로드)
   var LIVE_DATA = decodeLive(global.NEXTJOB_LIVE || null);
   var LIVE_META = LIVE_DATA.meta || {};
   var LIVE_JOBS = LIVE_DATA.jobs || [];
   var LIVE_COUNTS = LIVE_META.counts || {};
-  var LIVE_PARSED = LIVE_DATA.parsed || {};
+  var LIVE_PARSED_INDEX = LIVE_DATA.parsedIndex || [];
+  var LIVE_PARSED_CHUNK_OF = parsedIndexMap(LIVE_PARSED_INDEX);   // id → 청크 인덱스
+  var LIVE_PARSED = {};                                          // 지연 로드로 디코드된 판독 레코드 캐시(id → 레코드)
+  var LIVE_PARSED_LOAD = {};                                     // 청크 인덱스 → 'loading' | 'loaded' | 'error'
+  var LIVE_PARSED_WAIT = {};                                     // 청크 인덱스 → 로드 대기 콜백 배열
   var LIVE_PARSED_META = LIVE_META.parsed || {};
   var LIVE_BY_ID = {};
   var LIVE_GENERAL = [];
@@ -904,9 +969,53 @@
     license: liveNumOr(LIVE_COUNTS.license_fact, LIVE_LICENSE.length),
     teacher: liveNumOr(LIVE_COUNTS.teacher, 0),
     pro: liveNumOr(LIVE_COUNTS.pro_license, 0),
-    parsed: liveNumOr(LIVE_META.parsed ? LIVE_META.parsed.jobs : 0, Object.keys(LIVE_PARSED).length),
+    parsed: liveNumOr(LIVE_META.parsed ? LIVE_META.parsed.jobs : 0, Object.keys(LIVE_PARSED_CHUNK_OF).length),
     snapshot: LIVE_META.snapshot_label || '2026-12-28 06:09 수집'
   };
+  function hasParsedDetail(id) {
+    // 카드 배지 판단 — 레코드가 이미 디코드됐거나 판독 인덱스(parsed_index)에 있으면 판독 완료
+    return !!LIVE_PARSED[id] || Object.prototype.hasOwnProperty.call(LIVE_PARSED_CHUNK_OF, id);
+  }
+  function liveParsedScriptBase() {
+    // live_jobs.js 와 같은 폴더에서 청크를 찾는다(GitHub Pages data/ · flat 루트 · file:// 모두 동일 규칙) + 같은 ?v= 쿼리 재사용
+    try {
+      var ss = document.getElementsByTagName('script');
+      for (var i = 0; i < ss.length; i++) {
+        var src = ss[i].getAttribute('src') || '';
+        var m = src.match(/^(.*?)live_jobs\.js(\?[^#]*)?$/);
+        if (m) return { base: m[1] || '', query: m[2] || '' };
+      }
+    } catch (e) { /* noop */ }
+    return { base: 'data/', query: '' };
+  }
+  function loadParsedChunk(ci, cb) {
+    // 판독 상세 청크 1개를 <script> 로 지연 로드 → LIVE_PARSED 캐시에 디코드해 담는다
+    if (LIVE_PARSED_LOAD[ci] === 'loaded') { if (cb) cb(true); return; }
+    if (LIVE_PARSED_WAIT[ci]) { LIVE_PARSED_WAIT[ci].push(cb); return; }
+    if (LIVE_PARSED_LOAD[ci] === 'error') { if (cb) cb(false); return; }
+    LIVE_PARSED_LOAD[ci] = 'loading';
+    LIVE_PARSED_WAIT[ci] = cb ? [cb] : [];
+    function finish(ok) {
+      LIVE_PARSED_LOAD[ci] = ok ? 'loaded' : 'error';
+      if (ok) {
+        var store = global.NEXTJOB_LIVE_PARSED_CHUNKS || {};
+        var recs = decodeParsedChunk(store[String(ci + 1)]);
+        for (var k in recs) { if (Object.prototype.hasOwnProperty.call(recs, k)) LIVE_PARSED[k] = recs[k]; }
+      }
+      var waits = LIVE_PARSED_WAIT[ci] || [];
+      LIVE_PARSED_WAIT[ci] = null;
+      for (var i = 0; i < waits.length; i++) { try { if (waits[i]) waits[i](ok); } catch (e) { /* noop */ } }
+    }
+    if (!document || !document.createElement) { finish(false); return; }
+    var info = liveParsedScriptBase();
+    var sc = document.createElement('script');
+    sc.src = info.base + parsedChunkFileName(ci) + info.query;
+    sc.async = true;
+    sc.setAttribute('data-parsed-chunk', String(ci + 1));
+    sc.onload = function () { finish(true); };
+    sc.onerror = function () { finish(false); };
+    (document.head || document.documentElement).appendChild(sc);
+  }
 
   var LS = {
     PROFILE: 'njbeta.profile.v1',
@@ -1434,7 +1543,7 @@
     if (j.job) h.push('<span class="lc-mi"><i>모집분야</i>' + esc(truncateKo(j.job, 30)) + '</span>');
     if (j.track === 'license_fact') h.push('<span class="lc-mi"><i>트랙</i>' + esc(LIVE_RULES[j.rule] || j.rule) + '</span>');
     h.push('</div>');
-    if (LIVE_PARSED[j.id]) {
+    if (hasParsedDetail(j.id)) {
       // v8.7 — 첨부 공고문 판독 완료 공고: 배지 + 판독 결과 모달 버튼 (카드에는 확정값을 새로 쓰지 않는다)
       h.push('<div class="lc-parsed"><span class="lc-pbadge">원문 판독 완료</span>'
         + '<button type="button" class="lc-pbtn" data-action="open-parsed" data-lid="' + esc(j.id) + '" aria-label="원문 판독 결과 보기">판독 결과 보기</button></div>');
@@ -1519,7 +1628,7 @@
     h.push('<div class="live-head">');
     h.push('<div class="live-hrow"><h2 class="live-h">실시간 공식 목록 · 일반 <span class="live-count" id="liveGTotal">' + fmtNum(LIVE_N.general) + '건</span></h2></div>');
     var pgN = 0, restN = 0;
-    for (var pk in LIVE_PARSED) { if (Object.prototype.hasOwnProperty.call(LIVE_PARSED, pk) && LIVE_BY_ID[pk] && LIVE_BY_ID[pk].track === 'general') pgN++; }
+    for (var pk in LIVE_PARSED_CHUNK_OF) { if (Object.prototype.hasOwnProperty.call(LIVE_PARSED_CHUNK_OF, pk) && LIVE_BY_ID[pk] && LIVE_BY_ID[pk].track === 'general') pgN++; }
     restN = Math.max(0, LIVE_N.general - pgN);
     var subTail = pgN > 0
       ? '(대구·경북 ' + fmtNum(pgN) + '건 첨부 공고문 판독 완료 · 나머지 ' + fmtNum(restN) + '건은 판독 전)'
@@ -3213,9 +3322,32 @@
     h.push('<div class="sheet-actions"><a class="act-btn primary ps-orig" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 공고 보기 ↗</a><button type="button" class="act-btn" data-action="sheet-close">닫기</button></div>');
     return h.join('');
   }
+  function parsedLoadingSheetHtml() {
+    return '<h2 id="sheetTitle">원문 판독 결과</h2>'
+      + '<p class="sheet-sub">첨부 공고문 판독 결과를 불러오는 중이에요…</p>'
+      + '<div class="sheet-actions"><button type="button" class="act-btn" data-action="sheet-close">닫기</button></div>';
+  }
+  function parsedErrorSheetHtml() {
+    return '<h2 id="sheetTitle">원문 판독 결과</h2>'
+      + '<p class="sheet-sub">판독 결과를 불러오지 못했어요. 잠시 후 다시 시도하거나 원문 공고를 확인해 주세요.</p>'
+      + '<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="sheet-close">닫기</button></div>';
+  }
   function openParsedSheet(id) {
-    var html = parsedSheetHtml(id);
-    if (html) openSheet(html);
+    if (LIVE_PARSED[id]) {
+      var html = parsedSheetHtml(id);
+      if (html) openSheet(html);
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(LIVE_PARSED_CHUNK_OF, id)) return;
+    var ci = LIVE_PARSED_CHUNK_OF[id];
+    if (LIVE_PARSED_LOAD[ci] !== 'loaded') openSheet(parsedLoadingSheetHtml());
+    loadParsedChunk(ci, function (ok) {
+      // 로딩 중에 시트를 닫았으면 다시 열지 않는다
+      if ($('sheetBackdrop').hidden) return;
+      if (ok && LIVE_PARSED[id]) { var h = parsedSheetHtml(id); if (h) openSheet(h); }
+      else if (!ok) openSheet(parsedErrorSheetHtml());
+      else openSheet(parsedErrorSheetHtml());
+    });
   }
 
   function openInfoSheet() {
