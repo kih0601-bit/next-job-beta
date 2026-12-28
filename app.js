@@ -103,7 +103,7 @@
   // - 희망 지역: 17개 시·도 중 하나 또는 '상관없음 · 전국'(= region_flexible, 내 조건 탭의 '지역 무관(전국 지원)').
   // - 학력: 내 조건 탭과 같은 EDUS 값만. - 자격증: CERTS(certificates)에 실제로 있는 표준 명칭만(테스트 대조).
   var ONBOARDING_REGION_ALL = 'ALL';
-  var ONBOARDING_CERT_CHIPS = ['운전면허', '컴퓨터활용능력 1급', '컴퓨터활용능력 2급', '한국사능력검정 1급', '전기기능사', '지게차운전기능사'];
+  var ONBOARDING_CERT_CHIPS = ['운전면허', '컴퓨터활용능력1급', '컴퓨터활용능력2급', '한국사능력검정 1급', '전기기능사', '지게차운전기능사'];
   var ONBOARDING_EMPLOYMENT = ['정규직', '무기계약직', '공무직'];
   function onboardingProfile(sel, base) {
     sel = sel || {}; base = base || {};
@@ -726,8 +726,76 @@
     return c;
   }
 
+  // =====================================================================
+  // v8.6.1 — 자격증 검색 순수 헬퍼 (공백 무시 · 한글 초성 · 전문면허 분리 · 직접 추가 이름 정리)
+  // =====================================================================
+  var CHOSEONG_LIST = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+  function licChoseong(s) {
+    var str = String(s || '');
+    var out = '';
+    for (var i = 0; i < str.length; i++) {
+      var code = str.charCodeAt(i);
+      if (code >= 0xac00 && code <= 0xd7a3) {
+        out += CHOSEONG_LIST.charAt(Math.floor((code - 0xac00) / 588));
+      } else if (code >= 0x3131 && code <= 0x314e) {
+        out += str.charAt(i);
+      }
+    }
+    return out;
+  }
+  function certQueryIsChoseong(q) {
+    // 검색어(공백·가운뎃점·하이픈 제거)가 한글 자음(초성)만으로 이루어졌는지
+    var s = String(q || '').replace(/[\s·\-]+/g, '');
+    return !!s && /^[\u3131-\u314e]+$/.test(s);
+  }
+  function certSearchList(certs, q, opts) {
+    // 일반 자격증 목록 검색 — 공백 무시(licNorm) · 초성(ㅅㅁㅂㅎ → 식물보호) · 별칭 · 전문면허 그룹 절대 제외
+    opts = opts || {};
+    var limit = opts.limit || 40;
+    var nq = licNorm(q);
+    if (!nq) return [];
+    var choseong = certQueryIsChoseong(q);
+    var jq = String(q || '').replace(/[\s·\-]+/g, '');
+    var starts = [], contains = [], viaAlias = [];
+    for (var i = 0; i < (certs || []).length; i++) {
+      var c = certs[i];
+      if (!c || !c.name) continue;
+      if (c.group === '전문면허') continue;   // v8.2 전문면허직 분리 원칙 유지
+      var n = licNorm(c.name);
+      var hit = false;
+      if (choseong) {
+        if (licChoseong(c.name).indexOf(jq) !== -1) { starts.push(c); hit = true; }
+      } else if (n.indexOf(nq) === 0) { starts.push(c); hit = true; }
+      else if (n.indexOf(nq) !== -1) { contains.push(c); hit = true; }
+      if (hit) continue;
+      var al = c.aliases || [];
+      for (var j = 0; j < al.length; j++) {
+        var ah = choseong ? licChoseong(al[j]).indexOf(jq) !== -1 : licNorm(al[j]).indexOf(nq) !== -1;
+        if (ah) { viaAlias.push(c); break; }
+      }
+    }
+    return starts.concat(contains).concat(viaAlias).slice(0, limit);
+  }
+  function certIsProLike(q, certs) {
+    // 검색어가 전문면허 명칭과 겹치면(정확 일치 또는 포함) 검색·직접 추가 모두 허용하지 않는다.
+    var nq = licNorm(q);
+    if (!nq) return false;
+    for (var i = 0; i < (certs || []).length; i++) {
+      var c = certs[i];
+      if (!c || c.group !== '전문면허') continue;
+      var n = licNorm(c.name);
+      if (n.indexOf(nq) !== -1 || nq.indexOf(n) !== -1) return true;
+    }
+    return false;
+  }
+  function cleanCustomCertName(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  }
+
   var Core = {
     AVAILABLE: AVAILABLE, CONDITIONAL: CONDITIONAL, REJECT: REJECT, HOLD: HOLD,
+    licChoseong: licChoseong, certQueryIsChoseong: certQueryIsChoseong, certSearchList: certSearchList,
+    certIsProLike: certIsProLike, cleanCustomCertName: cleanCustomCertName,
     specupCompute: specupCompute,
     LICENSE_GUARD_MESSAGE: LICENSE_GUARD_MESSAGE, EDU_ORDER: EDU_ORDER, EDUS: EDUS,
     REGION_OPTIONS: REGION_OPTIONS, EMP_FAMILIES: EMP_FAMILIES,
@@ -1234,7 +1302,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.6.0" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.6.1" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -1247,7 +1315,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.6.0" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.6.1" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2626,10 +2694,11 @@
     h.push('</div><div class="fhint">고른 고용형태 밖의 모집단위는 지원 불가로 판정돼요 · 모두 해제하면 모든 모집단위가 지원 불가로 판정돼요</div></div></div>');
 
     // 자격증
-    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>Q-Net 표준 명칭 검색 선택형 · 자유 입력 없음</small></h2><div class="sec-body">');
+    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>Q-Net 국가기술자격 전 종목 검색 · 목록 외 직접 추가</small></h2><div class="sec-body">');
     h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">비워두면 \'보유 없음\'으로 보고, 필수 자격증이 있는 모집단위는 지원 불가로 판정돼요</div>');
-    h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 특수교사, 전기기능사)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
+    h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 식물보호기사, 컴퓨터활용능력, 전기기능사)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
     h.push('<div class="cert-results" id="certResults" hidden></div>');
+    h.push('<div class="cert-custom" id="certCustom" hidden></div>');
     h.push('<div class="held-list" id="heldList">');
     if ((p.licenses || []).length) {
       p.licenses.forEach(function (name) {
@@ -2638,7 +2707,8 @@
     }
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요(Q-Net 국가기술자격·기술사 · 운전면허 · 특수교사 교원자격 10종). 의사·약사·간호사·변호사 등 전문면허 ' + (CERTS.length - GENERAL_CERTS.length) + '종은 이 목록에 나오지 않아요(아래 ‘전문면허직 공고 보기’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 선택할 수 없어요(자유 입력 없음).</div>');
+    var cc = certCatalogCounts();
+    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요 — Q-Net 국가기술자격 ' + cc.qnet + '종(기술사·기능장·기사·산업기사·기능사·서비스 분야, 2026-12-28 큐넷 공개 목록 542종 + 2025-12-31 공공데이터포털 공식 파일 513종 합집합) · 과거·통합 자격 ' + cc.legacy + '종 · 운전면허 ' + cc.driver + '종 · 특수교사 교원자격 ' + cc.teacher + '종 · 기타 자격·면허 ' + cc.other + '종. 의사·약사·간호사·변호사 등 전문면허 ' + cc.pro + '종은 이 목록에 나오지 않아요(아래 ‘전문면허직 공고 보기’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 검색어 그대로 <b>‘직접 추가’</b>로 담을 수 있어요.</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -2677,40 +2747,73 @@
     }
   }
 
-  function searchCerts(q) {
-    var nq = licNorm(q);
-    if (!nq) return [];
-    var starts = [], contains = [], viaAlias = [];
-    // v8.2 — 일반 자격증 목록(GENERAL_CERTS)만 검색한다. 전문면허 그룹(의사·약사·간호사 등)은 절대 섞지 않는다.
-    for (var i = 0; i < GENERAL_CERTS.length; i++) {
-      var c = GENERAL_CERTS[i];
-      var n = licNorm(c.name);
-      if (n.indexOf(nq) === 0) starts.push(c);
-      else if (n.indexOf(nq) !== -1) contains.push(c);
-      else {
-        var al = c.aliases || [];
-        for (var j = 0; j < al.length; j++) {
-          if (licNorm(al[j]).indexOf(nq) !== -1) { viaAlias.push(c); break; }
-        }
-      }
+  function certCatalogCounts() {
+    var c = { qnet: 0, legacy: 0, driver: 0, other: 0, teacher: 0, pro: 0 };
+    for (var i = 0; i < CERTS.length; i++) {
+      var g = CERTS[i].group || '';
+      if (g === '국가기술자격' || g === '국가기술자격(기술사)') c.qnet++;
+      else if (g === '국가기술자격(과거·통합)') c.legacy++;
+      else if (g === '운전면허') c.driver++;
+      else if (g === '기타 자격·면허') c.other++;
+      else if (g === '교원자격') c.teacher++;
+      else if (g === '전문면허') c.pro++;
     }
-    return starts.concat(contains).concat(viaAlias).slice(0, 30);
+    return c;
+  }
+  function certHeldNormList() {
+    var out = [];
+    var l = (state.profile && state.profile.licenses) || [];
+    for (var i = 0; i < l.length; i++) out.push(licNorm(l[i]));
+    return out;
+  }
+  function searchCerts(q) {
+    // v8.2 — 일반 자격증 목록(GENERAL_CERTS)만 검색한다. 전문면허 그룹(의사·약사·간호사 등)은 절대 섞지 않는다.
+    // v8.6.1 — 공백 무시·한글 초성(ㅅㅁㅂㅎ → 식물보호) 검색은 certSearchList 공용 헬퍼가 처리한다.
+    var pool = [];
+    for (var i = 0; i < GENERAL_CERTS.length; i++) pool.push(GENERAL_CERTS[i]);
+    return certSearchList(pool, q, { limit: 40 });
   }
   function renderCertResults() {
     var box = $('certResults');
+    var cbox = $('certCustom');
     if (!box) return;
     var q = state.certQuery || '';
-    if (!q.trim()) { box.hidden = true; box.innerHTML = ''; return; }
-    var res = searchCerts(q);
-    if (!res.length) {
-      box.hidden = false;
-      box.innerHTML = '<div class="noresult">목록에 없는 자격입니다 — 자유 입력은 받지 않습니다. Q-Net 표준 명칭으로 다시 검색해 보세요.</div>';
+    var qt = cleanCustomCertName(q);
+    if (!qt) {
+      box.hidden = true; box.innerHTML = '';
+      if (cbox) { cbox.hidden = true; cbox.innerHTML = ''; }
       return;
     }
-    box.hidden = false;
-    box.innerHTML = res.map(function (c) {
-      return '<button type="button" data-action="cert-add" data-name="' + esc(c.name) + '">' + esc(c.name) + '<span>' + esc(c.group) + '</span></button>';
-    }).join('');
+    var res = searchCerts(q);
+    var proLike = certIsProLike(qt, CERTS);
+    if (!res.length) {
+      box.hidden = false;
+      box.innerHTML = '<div class="noresult">' + (proLike
+        ? '전문면허 자격은 일반 자격증 목록에서 고를 수 없어요 — 의사·약사·간호사·변호사 등 전문면허직은 별도로 보여요.'
+        : '목록에 없는 자격이에요 — 검색어 그대로 아래 ‘직접 추가’로 내 자격증에 담을 수 있어요.') + '</div>';
+    } else {
+      box.hidden = false;
+      box.innerHTML = res.map(function (c) {
+        return '<button type="button" data-action="cert-add" data-name="' + esc(c.name) + '">' + esc(c.name) + '<span>' + esc(c.group) + '</span></button>';
+      }).join('');
+    }
+    // v8.6.1 — 목록 외 직접 추가: 검색어가 사전의 정확한 명칭이 아니고, 전문면허·이미 보유한 자격과 겹치지 않을 때만
+    if (cbox) {
+      var nq = licNorm(qt);
+      var exact = false;
+      for (var ci = 0; ci < CERTS.length; ci++) if (licNorm(CERTS[ci].name) === nq) { exact = true; break; }
+      var heldDup = certHeldNormList().indexOf(nq) !== -1;
+      if (!exact && !heldDup && !proLike && qt.length <= 40) {
+        cbox.hidden = false;
+        cbox.innerHTML = '<button type="button" class="cert-custom-add" data-action="cert-add-custom" data-name="' + esc(qt) + '">‘' + esc(qt) + '’ 직접 추가<span>목록 외 자격증</span></button>'
+          + '<div class="cert-custom-hint">목록에 없는 자격증이면 검색어 그대로 내 자격증에 추가돼요. 원문 공고의 자격 명칭과 같은지 확인해 주세요.</div>';
+      } else if (heldDup && !exact) {
+        cbox.hidden = false;
+        cbox.innerHTML = '<div class="cert-custom-hint">이미 내 자격증에 있어요: ' + esc(qt) + '</div>';
+      } else {
+        cbox.hidden = true; cbox.innerHTML = '';
+      }
+    }
   }
 
   // ---------- 교육청·학교 공고 (나라일터 실측 50건 · 내 조건 자격증 → 홈 통합 매칭) ----------
@@ -3379,6 +3482,23 @@
       renderProfile();
       var inp = $('certSearch'); if (inp) { inp.value = ''; inp.focus(); }
       showToast(nm + ' 추가');
+    }
+    else if (action === 'cert-add-custom') {
+      // v8.6.1 — 목록 외 자격증 직접 추가 (빈 문자열·전문면허·중복 방지, 기존 licenses 배열에 문자열로 저장 → localStorage 호환)
+      var cname = cleanCustomCertName(el.dataset.name || state.certQuery || '');
+      if (!cname) { showToast('자격증 이름을 입력해 주세요'); return; }
+      if (cname.length > 40) { showToast('자격증 이름은 40자 이내로 입력해 주세요'); return; }
+      if (certIsProLike(cname, CERTS)) { showToast('전문면허 자격은 일반 자격증 목록에서 고를 수 없어요'); return; }
+      var cnorm = licNorm(cname), cdup = false;
+      for (var cli = 0; cli < state.profile.licenses.length; cli++) if (licNorm(state.profile.licenses[cli]) === cnorm) { cdup = true; break; }
+      if (cdup) { showToast('이미 담긴 자격증이에요'); return; }
+      markCustom();
+      state.profile.licenses.push(cname);
+      state.certQuery = '';
+      saveProfile();
+      renderProfile();
+      var cinp = $('certSearch'); if (cinp) { cinp.value = ''; cinp.focus(); }
+      showToast('‘' + cname + '’ 자격증에 추가');
     }
     else if (action === 'cert-remove') {
       markCustom();
