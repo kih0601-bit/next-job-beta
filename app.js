@@ -632,14 +632,44 @@
     return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
   function decodeLive(raw) {
-    if (!raw || !Array.isArray(raw.cols) || !Array.isArray(raw.jobs)) return { meta: {}, cols: [], jobs: [] };
+    if (!raw || !Array.isArray(raw.cols) || !Array.isArray(raw.jobs)) return { meta: {}, cols: [], jobs: [], parsed: {} };
     var cols = raw.cols, rows = raw.jobs, out = new Array(rows.length);
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], o = {};
       for (var j = 0; j < cols.length; j++) o[cols[j]] = r[j];
       out[i] = o;
     }
-    return { meta: raw.meta || {}, cols: cols, jobs: out };
+    return { meta: raw.meta || {}, cols: cols, jobs: out, parsed: (raw.parsed && typeof raw.parsed === 'object' && !Array.isArray(raw.parsed)) ? raw.parsed : {} };
+  }
+  // v8.7 — 첨부 공고문 판독 결과(parsed) 순수 헬퍼
+  var PARSED_FIELD_ORDER = ['모집분야', '채용인원', '학력', '경력', '필수 자격증', '지역', '급여/보수', '근무시간', '접수마감'];
+  var PARSED_STATUS = { OK: '확인됨', NEED: '원문 확인 필요', API: 'API 메타로 보완' };
+  function parsedFields(rec) {
+    // 레코드의 fields 를 9필드 고정 순서로 정리(없는 필드는 원문 확인 필요로 방어)
+    var f = (rec && rec.fields) || {}, out = [];
+    for (var i = 0; i < PARSED_FIELD_ORDER.length; i++) {
+      var name = PARSED_FIELD_ORDER[i], x = f[name] || {};
+      var st = (x.status === PARSED_STATUS.OK || x.status === PARSED_STATUS.API) ? x.status : PARSED_STATUS.NEED;
+      var items = (st === PARSED_STATUS.OK && Array.isArray(x.items)) ? x.items : [];
+      if (st === PARSED_STATUS.OK && !items.length) st = PARSED_STATUS.NEED;   // 확인됨인데 값 없으면 원문 확인 필요
+      out.push({
+        name: name, status: st, items: items,
+        need: Array.isArray(x.need) ? x.need : [],
+        apiMetaFallback: x.api_meta_fallback || '',
+        ok: st === PARSED_STATUS.OK
+      });
+    }
+    return out;
+  }
+  function parsedSummary(rec) {
+    var fs = parsedFields(rec), c = { ok: 0, need: 0, api: 0, items: 0, ungrounded: 0 };
+    for (var i = 0; i < fs.length; i++) {
+      if (fs[i].status === PARSED_STATUS.OK) { c.ok++; c.items += fs[i].items.length; }
+      else if (fs[i].status === PARSED_STATUS.API) c.api++;
+      else c.need++;
+      c.ungrounded += fs[i].need.length;
+    }
+    return c;
   }
   function liveIsRolling(j) { return !!j && (j.kind === 'rolling' || !j.deadline || String(j.deadline).slice(0, 4) === '9999'); }
   function liveDday(j, today) {
@@ -814,7 +844,8 @@
     ONBOARDING_REGION_ALL: ONBOARDING_REGION_ALL, ONBOARDING_CERT_CHIPS: ONBOARDING_CERT_CHIPS, ONBOARDING_EMPLOYMENT: ONBOARDING_EMPLOYMENT,
     LIVE_SOURCES: LIVE_SOURCES, LIVE_RULES: LIVE_RULES, LIVE_PAGE_SIZE: LIVE_PAGE_SIZE,
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
-    liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule
+    liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
+    PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -854,10 +885,14 @@
   var LIVE_META = LIVE_DATA.meta || {};
   var LIVE_JOBS = LIVE_DATA.jobs || [];
   var LIVE_COUNTS = LIVE_META.counts || {};
+  var LIVE_PARSED = LIVE_DATA.parsed || {};
+  var LIVE_PARSED_META = LIVE_META.parsed || {};
+  var LIVE_BY_ID = {};
   var LIVE_GENERAL = [];
   var LIVE_LICENSE = [];
   (function () {
     for (var i = 0; i < LIVE_JOBS.length; i++) {
+      LIVE_BY_ID[LIVE_JOBS[i].id] = LIVE_JOBS[i];
       if (LIVE_JOBS[i].track === 'license_fact') LIVE_LICENSE.push(LIVE_JOBS[i]);
       else if (LIVE_JOBS[i].track === 'general') LIVE_GENERAL.push(LIVE_JOBS[i]);
     }
@@ -869,6 +904,7 @@
     license: liveNumOr(LIVE_COUNTS.license_fact, LIVE_LICENSE.length),
     teacher: liveNumOr(LIVE_COUNTS.teacher, 0),
     pro: liveNumOr(LIVE_COUNTS.pro_license, 0),
+    parsed: liveNumOr(LIVE_META.parsed ? LIVE_META.parsed.jobs : 0, Object.keys(LIVE_PARSED).length),
     snapshot: LIVE_META.snapshot_label || '2026-12-28 06:09 수집'
   };
 
@@ -1302,7 +1338,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.6.1" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.0" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -1315,7 +1351,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.6.1" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.0" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -1398,6 +1434,11 @@
     if (j.job) h.push('<span class="lc-mi"><i>모집분야</i>' + esc(truncateKo(j.job, 30)) + '</span>');
     if (j.track === 'license_fact') h.push('<span class="lc-mi"><i>트랙</i>' + esc(LIVE_RULES[j.rule] || j.rule) + '</span>');
     h.push('</div>');
+    if (LIVE_PARSED[j.id]) {
+      // v8.7 — 첨부 공고문 판독 완료 공고: 배지 + 판독 결과 모달 버튼 (카드에는 확정값을 새로 쓰지 않는다)
+      h.push('<div class="lc-parsed"><span class="lc-pbadge">원문 판독 완료</span>'
+        + '<button type="button" class="lc-pbtn" data-action="open-parsed" data-lid="' + esc(j.id) + '" aria-label="원문 판독 결과 보기">판독 결과 보기</button></div>');
+    }
     h.push('<div class="lc-bot"><span class="lc-dl">' + (dd.rolling ? '상시 모집' : '마감 ' + esc(fmtDateKo(j.deadline))) + ' <span class="' + dcls + '">' + esc(dd.label) + '</span></span>');
     if (j.pay) h.push('<span class="lc-pay">급여 ' + esc(j.pay) + '</span>');
     h.push('<span class="lc-fact">공고 목록 · 원문 확인</span>');
@@ -1477,12 +1518,25 @@
     h.push('<section class="live-sec" id="liveGeneralSec" aria-label="실시간 공식 목록 일반">');
     h.push('<div class="live-head">');
     h.push('<div class="live-hrow"><h2 class="live-h">실시간 공식 목록 · 일반 <span class="live-count" id="liveGTotal">' + fmtNum(LIVE_N.general) + '건</span></h2></div>');
-    h.push('<div class="live-sub">공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + ' · <b>공고 목록 · 원문 확인</b> (첨부 공고문 판독 전)</div>');
-    h.push('<div class="live-honest">위 원문 판정 43공고와는 별개로 공식 API에서 수집한 활성 공고 목록이에요. 첨부 공고문은 아직 판독하지 않아 판정 없이 공고 정보만 보여 드려요.</div>');
+    var pgN = 0, restN = 0;
+    for (var pk in LIVE_PARSED) { if (Object.prototype.hasOwnProperty.call(LIVE_PARSED, pk) && LIVE_BY_ID[pk] && LIVE_BY_ID[pk].track === 'general') pgN++; }
+    restN = Math.max(0, LIVE_N.general - pgN);
+    var subTail = pgN > 0
+      ? '(대구·경북 ' + fmtNum(pgN) + '건 첨부 공고문 판독 완료 · 나머지 ' + fmtNum(restN) + '건은 판독 전)'
+      : '(첨부 공고문 판독 전)';
+    h.push('<div class="live-sub">공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + ' · <b>공고 목록 · 원문 확인</b> ' + subTail + '</div>');
+    if (pgN > 0) {
+      h.push('<div class="live-honest">위 원문 판정 43공고와는 별개로 공식 API에서 수집한 활성 공고 목록이에요. 대구·경북 일반 ' + fmtNum(pgN) + '건은 첨부 공고문까지 판독해 요건을 정리했어요(합격·지원 판정은 하지 않아요). 나머지 ' + fmtNum(restN) + '건은 첨부 공고문 판독 전이라 판정 없이 공고 정보만 보여 드려요.</div>');
+      h.push('<div class="live-parsed-note" id="liveParsedNote"><span class="lc-pbadge">원문 판독 완료</span> 배지가 붙은 공고는 모집분야·인원·급여·근거 문장을 <b>판독 결과 보기</b>에서 바로 볼 수 있어요. 공고문에서 확인되지 않은 항목은 <b>원문 확인 필요</b>로 표시돼요.</div>');
+    } else {
+      h.push('<div class="live-honest">위 원문 판정 43공고와는 별개로 공식 API에서 수집한 활성 공고 목록이에요. 첨부 공고문은 아직 판독하지 않아 판정 없이 공고 정보만 보여 드려요.</div>');
+    }
     h.push('</div>');
     h.push(renderLiveFilters('general'));
     h.push('<div id="liveGListWrap">' + liveListWrapHtml('general') + '</div>');
-    h.push('<div class="live-foot">실시간 공식 목록 · 일반 ' + fmtNum(LIVE_N.general) + '건 — 첨부 공고문 판독 전 · 판정 없음 · 외부 요청 없음</div>');
+    h.push('<div class="live-foot">실시간 공식 목록 · 일반 ' + fmtNum(LIVE_N.general) + '건 — '
+      + (pgN > 0 ? '대구·경북 ' + fmtNum(pgN) + '건 첨부 공고문 판독 완료 · 나머지 ' + fmtNum(restN) + '건 판독 전 · ' : '첨부 공고문 판독 전 · ')
+      + '판정 없음 · 외부 요청 없음</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -3093,6 +3147,77 @@
     state.infoOpen = false;
   }
 
+  // ---------- v8.7 첨부 공고문 판독 결과 시트 ----------
+  function parsedSheetHtml(id) {
+    var j = LIVE_BY_ID[id], p = LIVE_PARSED[id];
+    if (!j || !p) return '';
+    var fields = parsedFields(p);
+    var sum = parsedSummary(p);
+    var dd = liveDday(j, todayStr());
+    var srcName = LIVE_SOURCES[j.src] || j.src;
+    var needFieldN = sum.need + sum.api;
+    var h = [];
+    h.push('<h2 id="sheetTitle">원문 판독 결과</h2>');
+    h.push('<p class="sheet-sub">첨부 공고문을 판독해 요건을 정리한 내용이에요. 합격·지원 가능 여부를 판정한 것이 아니며, 공고문에서 확인되지 않은 항목은 <b>원문 확인 필요</b>로 표시했어요. 최종 확인은 원문 공고로 해 주세요.</p>');
+    h.push('<div class="ps-head">');
+    h.push('<div class="ps-headtop"><span class="ps-org">' + esc(j.org || '기관 미상') + '</span><span class="src-badge src-' + esc(j.src) + '">' + esc(srcName) + '</span></div>');
+    h.push('<div class="ps-title">' + esc(j.title || '') + '</div>');
+    h.push('<div class="ps-meta">');
+    h.push('<span class="lc-mi"><i>지역</i>' + esc(j.reg || '—') + '</span>');
+    if (j.emp) h.push('<span class="lc-mi"><i>고용형태</i>' + esc(j.emp) + '</span>');
+    h.push('<span class="lc-mi"><i>마감</i>' + (dd.rolling ? '상시 모집' : esc(fmtDateKo(j.deadline)) + ' ' + esc(dd.label)) + '</span>');
+    h.push('<span class="lc-mi"><i>판독</i>확인됨 ' + sum.ok + '필드 · 원문 확인 필요 ' + needFieldN + '필드</span>');
+    h.push('</div></div>');
+    if (p.notes && p.notes.length) {
+      h.push('<ul class="ps-notes">');
+      for (var ni = 0; ni < p.notes.length; ni++) h.push('<li>' + esc(p.notes[ni]) + '</li>');
+      h.push('</ul>');
+    }
+    h.push('<div class="ps-fields">');
+    for (var fi = 0; fi < fields.length; fi++) {
+      var f = fields[fi];
+      var cls = f.status === PARSED_STATUS.OK ? 'ok' : (f.status === PARSED_STATUS.API ? 'api' : 'need');
+      h.push('<section class="ps-field" data-field="' + esc(f.name) + '" data-status="' + esc(f.status) + '">');
+      h.push('<div class="ps-fhead"><span class="ps-fname">' + esc(f.name) + '</span><span class="ps-chip ' + cls + '">' + esc(f.status) + '</span></div>');
+      if (f.items.length) {
+        h.push('<ul class="ps-vals">');
+        for (var ii = 0; ii < f.items.length; ii++) {
+          var it = f.items[ii];
+          h.push('<li class="ps-val"><div class="ps-vtext">' + esc(it.value) + '</div>'
+            + (it.quote ? '<blockquote class="ps-quote"><span class="ps-qtag">근거 문장</span>' + esc(it.quote) + '</blockquote>' : '') + '</li>');
+        }
+        h.push('</ul>');
+      }
+      if (f.need && f.need.length) {
+        h.push('<ul class="ps-needs">');
+        for (var nk = 0; nk < f.need.length; nk++) {
+          var nd = f.need[nk];
+          h.push('<li class="ps-needitem"><div class="ps-nline"><span class="ps-ntag">원문 확인 필요</span><span class="ps-nval">' + esc(nd.value) + '</span></div>'
+            + (nd.note ? '<div class="ps-nnote">' + esc(nd.note) + '</div>' : '') + '</li>');
+        }
+        h.push('</ul>');
+      }
+      if (f.status === PARSED_STATUS.NEED && !f.items.length && !(f.need && f.need.length)) {
+        h.push('<div class="ps-needmsg"><span class="ps-ntag">원문 확인 필요</span><span>공고문에서 이 항목을 확인하지 못했어요</span></div>');
+      }
+      if (f.apiMetaFallback) {
+        h.push('<div class="ps-needitem"><div class="ps-nline"><span class="ps-ntag">원문 확인 필요</span><span class="ps-nval">' + esc(f.apiMetaFallback) + '</span></div>'
+          + '<div class="ps-nnote">첨부 공고문에서는 확인되지 않아 공식 API 목록의 지역 정보로 보완했어요 — 원문 확인 필요</div></div>');
+      }
+      h.push('</section>');
+    }
+    h.push('</div>');
+    h.push('<div class="ps-foot">첨부 공고문 자동 판독 결과'
+      + (LIVE_PARSED_META.generated_at ? ' (' + esc(String(LIVE_PARSED_META.generated_at).slice(0, 10)) + ' 기준)' : '')
+      + ' · 확인됨 ' + sum.items + '개 항목 · 원문 확인 필요 ' + (sum.ungrounded + needFieldN) + '개 항목. 자동 판독이라 누락·오류가 있을 수 있어요.</div>');
+    h.push('<div class="sheet-actions"><a class="act-btn primary ps-orig" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 공고 보기 ↗</a><button type="button" class="act-btn" data-action="sheet-close">닫기</button></div>');
+    return h.join('');
+  }
+  function openParsedSheet(id) {
+    var html = parsedSheetHtml(id);
+    if (html) openSheet(html);
+  }
+
   function openInfoSheet() {
     var ev = META.eval || {};
     var cn = META.counts || {};
@@ -3105,13 +3230,17 @@
     h.push('<div class="scope-row scope-in"><b>현재 포함</b><ul>');
     h.push('<li><b>실시간 공식 OpenAPI 4종</b> — 잡알리오 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.alio : '-') + ' · 나라일터 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.narajob : '-') + ' · 클린아이 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.cleaneye : '-') + ' · 서울교육일자리포털 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.seoul_edu : '-') + ' = 활성 ' + fmtNum(LIVE_N.total) + '건 (일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' [교사 ' + fmtNum(LIVE_N.teacher) + ' · 전문면허직 ' + fmtNum(LIVE_N.pro) + ']) — ' + esc(LIVE_N.snapshot) + ' · <b>공고 목록 · 원문 확인</b> (첨부 공고문 판독 전) · 혼합 공고는 교사·면허직 트랙에만 둡니다</li>');
     h.push('<li><b>잡알리오(ALIO)</b> 공고 ' + cn.postings + '건 — 2026-12-25 스냅샷 · ' + cn.postings + '공고 / ' + cn.units + '모집단위 (기본 표시 ' + cn.visible_units_default + ' · 전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + ') · 첨부 공고문 판정 완료</li>');
+    if (LIVE_N.parsed > 0) {
+      var pm = LIVE_PARSED_META || {};
+      h.push('<li><b>첨부 공고문 판독 완료</b> — 실시간 일반 목록 중 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건(9개 요건 필드: 모집분야·채용인원·학력·경력·필수 자격증·지역·급여/보수·근무시간·접수마감) · 확인됨 ' + fmtNum(pm.confirmed || 0) + '필드 · 원문 확인 필요 ' + fmtNum((pm.need || 0) + (pm.api_meta || 0)) + '필드(API 메타 보완 ' + fmtNum(pm.api_meta || 0) + ' 포함) · 자동 접지(원문 근거 대조) 통과 항목만 확인됨으로 표시하고, 합격·지원 가능 여부 판정은 하지 않습니다</li>');
+    }
     h.push('<li><b>나라일터</b> 교육청·학교 공고 ' + SP_POSTINGS.length + '건 — 2026-12-25 스냅샷 · 내 조건에 특수교사 자격증을 고른 경우 <b>목록 매칭</b>으로 표시(판정 아님)</li>');
     h.push('<li>텍스트 공고문 ' + cn.postings + '건을 판정 대상으로 사용 — 이미지 공고 ' + cn.image_postings_excluded + '건 제외</li>');
     h.push('</ul></div>');
     h.push('<div class="scope-row scope-out"><b>아직 미포함</b><ul>');
     h.push('<li>시·도 교육청 자체 게시판(17곳)</li>');
     h.push('<li>시·군·구 지자체·보건소 자체 공고</li>');
-    h.push('<li>공식 OpenAPI 4종 공고의 첨부 공고문(PDF·HWP) 판독 — 실시간 목록은 첨부를 판독하지 않아 임의 판정 없이 공고 정보만 표시합니다</li>');
+    h.push('<li>공식 OpenAPI 4종 공고의 첨부 공고문(PDF·HWP) 판독 — 현재 대구·경북 일반 ' + fmtNum(LIVE_N.parsed) + '건을 뺀 나머지 ' + fmtNum(Math.max(0, LIVE_N.general - LIVE_N.parsed)) + '건은 첨부를 판독하지 않아 임의 판정 없이 공고 정보만 표시합니다(교사·면허직 포함)</li>');
     h.push('</ul><p class="scope-plan">아직 수집하지 않는 범위예요 · 실시간 수집 확대 예정</p></div>');
     h.push('</div>');
     h.push('<table class="eval-table">');
@@ -3127,7 +3256,7 @@
     h.push('<ul class="note-list">');
     (META.honesty_notes || []).forEach(function (n) { h.push('<li>' + esc(n) + '</li>'); });
     h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 확대 예정.</li>');
-    h.push('<li><b>실시간 공식 목록(교사·면허직 포함)</b>: 공공데이터포털 OpenAPI 4종에서 ' + esc(LIVE_N.snapshot) + '에 수집한 활성 공고 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ')은 첨부 공고문을 아직 판독하지 않아 <b>공고 목록 · 원문 확인</b>으로만 표시합니다. 내 조건 탭의 <b>교사·면허직 포함</b> 토글(기본 OFF)을 켜면 홈에 교사·면허직 팩트 전용 탭이 열리며 임의 판정은 하지 않습니다. 일반 공고·스펙업 추천에는 섞이지 않습니다.</li>');
+    h.push('<li><b>실시간 공식 목록(교사·면허직 포함)</b>: 공공데이터포털 OpenAPI 4종에서 ' + esc(LIVE_N.snapshot) + '에 수집한 활성 공고 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ') 중 일반 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건은 첨부 공고문까지 판독해 요건을 정리했고(판정 아님), 나머지는 첨부 공고문을 아직 판독하지 않아 <b>공고 목록 · 원문 확인</b>으로만 표시합니다. 내 조건 탭의 <b>교사·면허직 포함</b> 토글(기본 OFF)을 켜면 홈에 교사·면허직 팩트 전용 탭이 열리며 임의 판정은 하지 않습니다. 일반 공고·스펙업 추천에는 섞이지 않습니다.</li>');
     h.push('<li><b>급여</b>: 서울교육일자리포털은 API 급여 금액이 0(미제공)으로만 내려와 급여를 표시하지 않습니다(원문 확인). 클린아이에서 확인된 양수 급여만 표시하며, 금액이 없는 값은 표시하지 않습니다.</li>');
     h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
     h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 탭의 ‘전문면허직 공고 보기’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
@@ -3369,6 +3498,7 @@
       setUnitStatus(key, null); showToast('표시 해제'); render();
     }
     else if (action === 'open-info') openInfoSheet();
+    else if (action === 'open-parsed') { openParsedSheet(el.dataset.lid); }
     else if (action === 'specup-open') {
       var spHtml = specupSheetHtml(el.dataset.name);
       if (spHtml) openSheet(spHtml);

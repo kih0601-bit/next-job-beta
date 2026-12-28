@@ -1038,6 +1038,44 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .live-empty{margin:8px 14px 0; padding:18px 14px; border-radius:14px; background:var(--white); border:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:4px; text-align:center; font-size:12px; color:var(--muted);}
 .live-empty b{font-size:13px; font-weight:800; color:var(--ink);}
 .live-foot{padding:10px 16px 2px; font-size:10.5px; color:var(--muted); line-height:1.5;}
+/* ---------- v8.7 첨부 공고문 판독 완료(parsed) — 카드 배지 · 판독 결과 시트 ---------- */
+.live-parsed-note{margin-top:6px; font-size:11.5px; color:var(--sub); line-height:1.55; word-break:keep-all;}
+.live-parsed-note b{color:var(--ink); font-weight:800;}
+.live-parsed-note .lc-pbadge{vertical-align:1px;}
+.lc-parsed{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px;}
+.lc-pbadge{display:inline-flex; align-items:center; height:21px; padding:0 8px; border-radius:999px; background:var(--blue-soft); border:1px solid var(--blue-line); color:#1F4E9C; font-size:10.5px; font-weight:800; letter-spacing:-0.01em; white-space:nowrap;}
+.lc-pbtn{display:inline-flex; align-items:center; height:26px; padding:0 9px; border-radius:8px; border:1px solid var(--blue-line); background:var(--white); color:var(--blue); font-size:11px; font-weight:800; letter-spacing:-0.01em; white-space:nowrap;}
+.lc-pbtn:active{background:var(--blue-soft);}
+.ps-head{margin-top:10px; padding:11px 12px; border-radius:14px; background:var(--fill); border:1px solid var(--line-soft);}
+.ps-headtop{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+.ps-org{font-size:12.5px; font-weight:800; color:var(--ink); letter-spacing:-0.02em;}
+.ps-title{margin-top:3px; font-size:13px; font-weight:700; line-height:1.4; color:var(--ink); word-break:keep-all; overflow-wrap:anywhere;}
+.ps-meta{display:flex; flex-wrap:wrap; gap:4px 6px; margin-top:7px;}
+.ps-notes{margin-top:8px; display:flex; flex-direction:column; gap:4px;}
+.ps-notes li{font-size:11.5px; line-height:1.5; color:#92400E; background:#FFFBEB; border:1px solid #FDE68A; border-radius:9px; padding:6px 9px; word-break:keep-all;}
+.ps-fields{margin-top:10px; display:flex; flex-direction:column; gap:7px;}
+.ps-field{border:1px solid var(--line); border-radius:12px; padding:9px 10px; background:var(--white);}
+.ps-fhead{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+.ps-fname{font-size:12.5px; font-weight:800; color:var(--ink); letter-spacing:-0.02em;}
+.ps-chip{flex:none; display:inline-flex; align-items:center; height:21px; padding:0 8px; border-radius:999px; font-size:10.5px; font-weight:800; white-space:nowrap;}
+.ps-chip.ok{background:var(--green-soft); color:var(--green);}
+.ps-chip.need{background:#FFF7E6; color:#92400E;}
+.ps-chip.api{background:var(--fill); color:var(--sub);}
+.ps-vals{margin-top:6px; display:flex; flex-direction:column; gap:6px;}
+.ps-val{display:flex; flex-direction:column; gap:3px;}
+.ps-vtext{font-size:13px; font-weight:700; color:var(--ink); line-height:1.42; word-break:keep-all; overflow-wrap:anywhere;}
+.ps-quote{margin:0; padding:6px 8px; border-left:2px solid var(--blue-line); background:#F8FAFD; border-radius:0 8px 8px 0; font-size:11.5px; line-height:1.5; color:var(--sub); word-break:keep-all; overflow-wrap:anywhere;}
+.ps-qtag{display:block; margin-bottom:2px; font-size:10px; font-weight:800; color:var(--blue); letter-spacing:-0.01em;}
+.ps-needs{margin-top:6px; display:flex; flex-direction:column; gap:5px;}
+.ps-needitem{margin-top:6px;}
+.ps-needs .ps-needitem{margin-top:0;}
+.ps-nline{display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;}
+.ps-ntag{flex:none; display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:999px; background:#FFF7E6; color:#92400E; font-size:10.5px; font-weight:800; white-space:nowrap;}
+.ps-nval{font-size:12px; font-weight:600; color:var(--sub); line-height:1.42; word-break:keep-all; overflow-wrap:anywhere;}
+.ps-nnote{margin-top:3px; font-size:10.5px; line-height:1.45; color:var(--muted); word-break:keep-all;}
+.ps-needmsg{margin-top:6px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--muted);}
+.ps-foot{margin-top:10px; font-size:10.5px; line-height:1.5; color:var(--muted); word-break:keep-all;}
+.sheet-actions .act-btn.ps-orig{display:inline-flex; align-items:center; justify-content:center; text-decoration:none;}
 .sec-div.judged-sec-div{margin:4px 16px 0; padding-top:4px;}
 .sec-div.judged-sec-div b{font-size:13px;}
 .sec-div.judged-sec-div span{font-size:10.5px;}
