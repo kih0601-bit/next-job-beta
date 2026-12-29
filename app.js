@@ -685,6 +685,33 @@
     var g = inferEmp(j.title, j.cat);
     return g ? { text: g, inferred: true } : { text: '', inferred: false };
   }
+  // v8.7.4.7 — 고용형태 표기 → 허용 목록(EMP_FAMILIES) 버킷 정규화 (순수 헬퍼)
+  //   · 실측 원본 emp 16종: 정규직 · 일반정규직 · 비정규직 · 기간제 · 일반계약직 · 전문계약직 · 무기계약직 ·
+  //     청년인턴(체험형/채용형) · 인턴 · 비상임 · '정규직,비정규직' 같은 쉼표 조합
+  //   · '무기계약직'은 '계약직' 부분 문자열을 포함하므로 먼저 잡는다 · '비정규직'은 정규직이 아니라 기간제·계약직 묶음
+  //   · '임기제 · 시간강사 · 촉탁 · 위촉 · 강사'는 EMP_FAMILIES 에 별도 칩이 없어 계약직으로 분류
+  //   · '비상임'처럼 어느 칩에도 해당하지 않는 표기는 [] → 분류 불가 → 판정은 '확인 필요'(거부 금지)
+  function empBucketsOf(text) {
+    var s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!s) return [];
+    var out = [];
+    function add(b) { if (out.indexOf(b) === -1) out.push(b); }
+    var parts = s.split(/\s*[,·/]\s*/);
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].trim();
+      if (!p) continue;
+      if (/비상임|임원|위원|자문/.test(p)) continue;
+      if (/무기\s*계약|무기직/.test(p)) { add('무기계약직'); continue; }
+      if (/공무직/.test(p)) { add('공무직'); continue; }
+      if (/전공의|레지던트/.test(p)) { add('전공의'); continue; }
+      if (/비정규/.test(p)) { add('기간제'); add('계약직'); }
+      if (/(?:^|[^비])정규\s*직/.test(p)) add('정규직');
+      if (/기간제|육아\s*휴직\s*대체|대체\s*근로|대체\s*인력/.test(p)) add('기간제');
+      if (/계약직|임기제|촉탁|위촉|강사/.test(p)) add('계약직');
+      if (/인턴|체험형|채용형/.test(p)) add('인턴');
+    }
+    return out;
+  }
   // v8.7 — 첨부 공고문 판독 결과(parsed) 순수 헬퍼
   var PARSED_FIELD_ORDER = ['모집분야', '채용인원', '학력', '경력', '필수 자격증', '지역', '급여/보수', '근무시간', '접수마감'];
   var PARSED_STATUS = { OK: '확인됨', NEED: '원문 확인 필요', API: 'API 메타로 보완' };
@@ -996,6 +1023,99 @@
     return '';
   }
 
+  // v8.7.4.7 — 제목 기반 특별전형(장애인 · 보훈 · 취업지원대상자) 판정 필터 (순수 헬퍼 · Core 노출)
+  //   · 기관명·사업명·직무명에 든 '장애인/보훈'은 오탐이므로 먼저 지운다:
+  //     한국장애인고용공단 · 한국장애인개발원 · 장애인종합복지관 · 장애인체육회 · 장애인활동지원 · 발달장애인지원센터 ·
+  //     장애인복지과장(직위명) · 대구보훈병원 · 보훈요양원 · 국가보훈부 · 보훈심사위원회 · 한국보훈복지의료공단
+  //   · '장애인 우선/우대' · '구분모집 포함'은 거부하지 않고 확인 필요(일반 지원 가능 여부 원문 확인)
+  //   · 명시적 제한 트랙(괄호 표기 · 장애인 제한경쟁/전형/특별채용/구분모집/근로자/연주단 · 보훈 제한 ·
+  //     취업지원대상자 제한경쟁 · 국가유공자 전형)만 미달 — 내 조건이 대상자면 충족
+  //   · 반환: null(해당 없음) 또는 { key:'대상 제한', r:'fail'|'need'|'ok', label|why }
+  function pvTitleTrackCheck(title, profile) {
+    var raw = String(title == null ? '' : title);
+    if (!raw) return null;
+    var dis = !!(profile && profile.disability === '있음');
+    var vet = !!(profile && profile.veteran === '취업지원대상자');
+
+    // ---- 장애인 ----
+    var d = raw
+      .replace(/한국\s*장애인\s*(?:고용\s*공단|개발원|문화\s*예술원|체육회|복지진흥원)/g, ' ')
+      .replace(/장애인\s*고용\s*공단/g, ' ')
+      .replace(/장애인\s*(?:종합\s*)?복지관/g, ' ')
+      .replace(/장애인\s*복지\s*(?:과|국|팀|센터|정책|서비스)?/g, ' ')
+      .replace(/장애인\s*체육회/g, ' ')
+      .replace(/장애인\s*활동\s*지원/g, ' ')
+      .replace(/장애인\s*자립\s*(?:센터|생활|지원)?/g, ' ')
+      .replace(/장애인\s*표준\s*사업장/g, ' ')
+      .replace(/장애인\s*(?:주간|거주)\s*(?:시설|보호)?/g, ' ')
+      .replace(/장애인\s*보호\s*작업장/g, ' ')
+      .replace(/발달\s*장애인\s*(?:지원)?\s*(?:센터)?/g, ' ')
+      .replace(/장애\s*아동/g, ' ')
+      .replace(/비\s*장애인/g, ' ')
+      .replace(/중증\s*장애인\s*지원/g, ' ');
+    if (/장애인?\s*(?:우선|우대)/.test(d)) {
+      return dis ? { key: '대상 제한', r: 'ok', label: '장애인 전형 대상 충족' }
+        : { key: '대상 제한', r: 'need', why: '장애인 우선 구분 — 일반 지원 가능 여부 원문 확인' };
+    }
+    var disMatch = false, disSoft = false;
+    var pm = d.match(/[\(\[]\s*(?:중증\s*)?장애인[^\)\]]*[\)\]]/);
+    if (pm) { if (/우선|우대|가능|포함/.test(pm[0])) disSoft = true; else disMatch = true; }
+    var d2 = pm ? d.replace(pm[0], ' ') : d;
+    if (!disMatch && !disSoft && /장애인\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|제한|특별\s*채용|특별|전용|한정|대상|모집|채용|구분\s*모집|근로자|연주단)/.test(d2)) disMatch = true;
+    if (!disMatch && /[-–]\s*(?:중증\s*)?장애인\s*(?=[\(\s]|$)/.test(d)) disMatch = true;
+    if (!disMatch && /중증\s*장애인\s*(?:청년|인턴|채용|채용공고)/.test(d)) disMatch = true;
+    // '장애인'을 줄인 표기(장애전형 · 장애 구분모집 · (장애) · (사무지원(장애)))도 제한 트랙으로 잡는다
+    if (!disMatch && !disSoft && /장애\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|구분\s*모집)/.test(d2)) disMatch = true;
+    if (!disMatch && /[\(\[]\s*장애\s*[\)\]]/.test(d)) disMatch = true;
+    if (disMatch) {
+      return dis ? { key: '대상 제한', r: 'ok', label: '장애인 전형 대상 충족' }
+        : { key: '대상 제한', r: 'fail', label: '장애인 제한경쟁 (대상 아님)' };
+    }
+    if (disSoft) {
+      return dis ? { key: '대상 제한', r: 'ok', label: '장애인 전형 대상 충족' }
+        : { key: '대상 제한', r: 'need', why: '장애인 구분모집 포함 — 일반 지원 가능 여부 원문 확인' };
+    }
+
+    // ---- 보훈 · 국가유공자 · 취업지원대상자 ----
+    var v = raw
+      .replace(/한국\s*보훈\s*복지\s*의료\s*공단/g, ' ')
+      .replace(/보훈\s*복지\s*의료\s*공단/g, ' ')
+      .replace(/보훈\s*(?:병원|요양원|공단|복지관|복지|처|부|청|지청|회관|심사위원회|교육원|기념관?)/g, ' ');
+    if (/(?:보훈|취업\s*지원\s*대상자?|국가\s*유공자)\s*(?:우선|우대)/.test(v)) {
+      return vet ? { key: '대상 제한', r: 'ok', label: '보훈 취업지원대상자 전형 대상 충족' }
+        : { key: '대상 제한', r: 'need', why: '보훈 우대 — 일반 지원 가능 여부 원문 확인' };
+    }
+    var vetMatch = false, vetSoft = false;
+    var vm = v.match(/[\(\[]\s*보훈[^\)\]]*[\)\]]/);
+    if (vm) { if (/우선|우대|가점|가능/.test(vm[0])) vetSoft = true; else vetMatch = true; }
+    var v2 = vm ? v.replace(vm[0], ' ') : v;
+    if (!vetMatch && !vetSoft && /보훈\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|제한|특별\s*채용|특별|전용|한정|대상|모집|채용)/.test(v2)) vetMatch = true;
+    if (!vetMatch && /취업\s*지원\s*대상자?\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|제한|특별\s*채용|특별|전용|한정)/.test(v)) vetMatch = true;
+    if (!vetMatch && /국가\s*유공자\s*(?:전형|제한|특별|전용|한정)/.test(v)) vetMatch = true;
+    if (vetMatch) {
+      return vet ? { key: '대상 제한', r: 'ok', label: '보훈 취업지원대상자 전형 대상 충족' }
+        : { key: '대상 제한', r: 'fail', label: '보훈 취업지원대상자 제한경쟁 (대상 아님)' };
+    }
+    if (vetSoft) {
+      return vet ? { key: '대상 제한', r: 'ok', label: '보훈 취업지원대상자 전형 대상 충족' }
+        : { key: '대상 제한', r: 'need', why: '보훈 우대 — 일반 지원 가능 여부 원문 확인' };
+    }
+    return null;
+  }
+
+  // v8.7.4.7 — 고용형태 대조(내 조건의 허용 고용형태가 있을 때만). 쉼표 조합은 하나라도 허용 목록에 들면 통과.
+  //   · 고용형태가 비었거나 어느 칩에도 해당하지 않으면('비상임' 등) 미달이 아니라 확인 필요
+  function pvEmpCheck(job, profile) {
+    var allowed = (profile && profile.employment_allowed) || [];
+    if (!allowed.length) return null;
+    var e = liveEmpOf(job);
+    var txt = e.text || '';
+    var buckets = empBucketsOf(txt);
+    if (!txt || !buckets.length) return { r: 'need', why: '고용형태 원문 확인 필요' };
+    for (var i = 0; i < buckets.length; i++) if (allowed.indexOf(buckets[i]) !== -1) return { r: 'ok', label: txt + ' 허용' };
+    return { r: 'fail', label: txt + ' (허용 고용형태 밖)' };
+  }
+
   function pvChecks(req, profile) {
     // req = { edu:[tier,text], exp:[…], lic:[…], reg:[…], units } · profile = 내 조건
     var checks = [];
@@ -1053,6 +1173,14 @@
       var res = pvRegionCheck(f[1], profile);
       add('지역', f, res);
     })();
+    // 고용형태 (v8.7.4.7 — req.job 이 있을 때 · 허용 고용형태가 비어 있으면 적용하지 않음)
+    if (req.job) {
+      var ec = pvEmpCheck(req.job, profile);
+      if (ec) add('고용형태', [TIER_STATED, liveEmpOf(req.job).text || ''], ec);
+    }
+    // 대상 제한 (v8.7.4.7 — 제목 기반 특별전형: 장애인 · 보훈 · 취업지원대상자)
+    var tc = pvTitleTrackCheck(req.title || (req.job && req.job.title) || '', profile);
+    if (tc) add('대상 제한', [TIER_STATED, tc.label || tc.why || ''], tc);
     return checks;
   }
 
@@ -1067,33 +1195,48 @@
     }
     var status = fails.length ? PV_FAIL : (needs.length ? PV_CHECK : PV_AVAIL);
     var reasons = [], cores = [];
+    // v8.7.4.7 — 카드·배너 사유는 2개까지만 보여주므로 하드 필터(대상 제한 → 고용형태)를 먼저 노출한다.
+    function pvHardFirst(arr) {
+      var pr = { '대상 제한': 0, '고용형태': 1 };
+      return arr.slice().sort(function (a, b) {
+        var pa = Object.prototype.hasOwnProperty.call(pr, a.key) ? pr[a.key] : 2;
+        var pb = Object.prototype.hasOwnProperty.call(pr, b.key) ? pr[b.key] : 2;
+        return pa - pb;
+      });
+    }
     if (status === PV_FAIL) {
-      for (i = 0; i < fails.length; i++) {
-        var fc = fails[i];
+      var oFails = pvHardFirst(fails);
+      for (i = 0; i < oFails.length; i++) {
+        var fc = oFails[i];
         if (fc.key === '학력') cores.push('학력 미달 — ' + (fc.label || '학력') + ' 필요');
         else if (fc.key === '경력') cores.push('경력 부족 — ' + (fc.label || '경력 필요'));
         else if (fc.key === '필수 자격증') cores.push('자격증 미보유 — ' + (fc.label || '필수 자격증'));
         else if (fc.key === '지역') cores.push(fc.label || '지역 불일치');
+        else if (fc.key === '고용형태') cores.push('고용형태 미달 — ' + (fc.label || '허용 고용형태 밖'));
+        else if (fc.key === '대상 제한') cores.push(fc.label || '지원 대상 제한');
         else cores.push(fc.label || fc.key + ' 미달');
       }
       cores = cores.slice(0, 2);
     } else if (status === PV_CHECK) {
-      for (i = 0; i < needs.length; i++) {
-        var nc = needs[i];
+      var oNeeds = pvHardFirst(needs);
+      for (i = 0; i < oNeeds.length; i++) {
+        var nc = oNeeds[i];
         if (nc.key === '필수 자격증' && nc.perUnit) cores.push(nc.why);
         else if (nc.key === '필수 자격증') cores.push('자격 요건 원문 확인 필요');
         else if (nc.key === '학력') cores.push(/직무별/.test(nc.why) ? nc.why : '학력 확인 필요 — ' + (nc.why || '원문 확인'));
         else if (nc.key === '경력') cores.push(/직무별/.test(nc.why) ? nc.why : '경력 확인 필요 — ' + (nc.why || '원문 확인'));
         else if (nc.key === '지역') cores.push('근무지 확인 필요');
+        else if (nc.key === '고용형태') cores.push(nc.why || '고용형태 원문 확인 필요');
+        else if (nc.key === '대상 제한') cores.push(nc.why || '지원 대상 확인 필요');
         else cores.push(nc.key + ' 확인 필요');
       }
       cores = cores.slice(0, 2);
     } else {
-      // 지원 가능 — 충족 근거 한 줄(학력·경력·자격만, 지역은 생략)
+      // 지원 가능 — 충족 근거 한 줄(학력·경력·자격만, 지역·고용형태·대상 제한은 생략)
       var anyParts = [], allAny = true;
       for (i = 0; i < oks.length; i++) {
         var oc = oks[i];
-        if (oc.key === '지역') continue;
+        if (oc.key === '지역' || oc.key === '고용형태' || oc.key === '대상 제한') continue;
         var nm = oc.key === '필수 자격증' ? '자격' : oc.key;
         if (oc.label === '무관' || oc.label === '자격 제한 없음') { anyParts.push(nm); }
         else if (oc.key === '필수 자격증') { anyParts.push('자격 충족'); allAny = false; }
@@ -1124,13 +1267,14 @@
     return { status: status, label: PV_LABEL[status], reason: cores.join(' · '), core: cores.join(' · '), checks: checks, minis: minis, okN: okN, failN: failN, needN: needN };
   }
 
-  function pvDigestReq(d) {
+  function pvDigestReq(d, job) {
     if (!d) return null;
     return { need: d[PV_DI.NEED], ok: d[PV_DI.OK], ev: d[PV_DI.EV], lim: d[PV_DI.LIM], units: d[PV_DI.UNITS] || 0,
       edu: [d[PV_DI.EDU_T], d[PV_DI.EDU_X] || ''], exp: [d[PV_DI.EXP_T], d[PV_DI.EXP_X] || ''],
-      lic: [d[PV_DI.LIC_T], d[PV_DI.LIC_X] || ''], reg: [d[PV_DI.REG_T], d[PV_DI.REG_X] || ''] };
+      lic: [d[PV_DI.LIC_T], d[PV_DI.LIC_X] || ''], reg: [d[PV_DI.REG_T], d[PV_DI.REG_X] || ''],
+      title: job ? String(job.title || '') : '', job: job || null };
   }
-  function pvRecordReq(rec) {
+  function pvRecordReq(rec, job) {
     if (!rec) return null;
     var fields = parsedFields(rec), by = {}, ok = 0, ev = 0, need = 0;
     for (var i = 0; i < fields.length; i++) {
@@ -1146,7 +1290,8 @@
     for (var r = 0; r < PV_RESTRICT.length; r++) if (parsedFieldTier(rec, PV_RESTRICT[r]) === TIER_NORESTRICT) lim++;
     var mf = by['모집분야'] || {};
     var units = (mf.status === PARSED_STATUS.OK && mf.items) ? mf.items.length : 0;
-    return { need: need, ok: ok, ev: ev, lim: lim, units: units, edu: ft('학력'), exp: ft('경력'), lic: ft('필수 자격증'), reg: ft('지역') };
+    return { need: need, ok: ok, ev: ev, lim: lim, units: units, edu: ft('학력'), exp: ft('경력'), lic: ft('필수 자격증'), reg: ft('지역'),
+      title: job ? String(job.title || '') : '', job: job || null };
   }
   function pvFactLine(req) {
     // 내 조건 미입력(또는 대조 전) 카드의 사실 요약 한 줄 — 확인된 값과 3단계 상태만으로 만든다.
@@ -1511,7 +1656,9 @@
     parsedConfirmedCount: parsedConfirmedCount, parsedQualityPass: parsedQualityPass,
     pvDigestReq: pvDigestReq, pvRecordReq: pvRecordReq, pvVerdict: pvVerdict, pvFactLine: pvFactLine,
     pvEduItem: pvEduItem, pvExpItemResolved: pvExpItemResolved, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
-    pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank
+    pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
+    pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
+    liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -2097,7 +2244,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.7" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2130,7 +2277,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.7" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2148,7 +2295,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.7" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2368,7 +2515,8 @@
   var _pvCache = { sig: null, map: {} };
   function pvProfileSig() {
     var p = state.profile || {};
-    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, p.region_flexible, p.experience_years, p.licenses, p.major]);
+    // v8.7.4.7 — 허용 고용형태 · 장애 · 보훈도 시그니처에 포함(토글 시 _pvCache 즉시 무효화)
+    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, p.region_flexible, p.employment_allowed, p.experience_years, p.licenses, p.major, p.disability, p.veteran]);
   }
   function liveVerdictOf(id) {
     if (!state.profileSet) return null;
@@ -2377,7 +2525,7 @@
     if (Object.prototype.hasOwnProperty.call(_pvCache.map, id)) return _pvCache.map[id];
     var d = LIVE_PARSED_DIGEST[id];
     if (!d) return null;
-    var v = pvVerdict(pvDigestReq(d), state.profile);
+    var v = pvVerdict(pvDigestReq(d, LIVE_BY_ID[id]), state.profile);
     _pvCache.map[id] = v;
     return v;
   }
@@ -2408,13 +2556,19 @@
   // v8.7.4.4 — 같은 날(D-DAY) 마감 시각(HH:MM) 경과 공고 숨김(홈 기본 목록 · 다가오는 일정 · 달력 · 마감 지남 집계 공용)
   //   · 마감 시각은 판독 다이제스트(TIME)에만 있다(live_jobs.js 의 deadline 은 날짜만).
   //   · 날짜만 있는 공고(시각 없음)는 당일 23:59까지 정상 표시한다.
-  function liveDeadlineTime(j) {
-    var d = j ? LIVE_PARSED_DIGEST[j.id] : null;
+  function liveDeadlineTime(j, digestMap) {
+    var map = digestMap || LIVE_PARSED_DIGEST;
+    var d = j ? map[j.id] : null;
     return d && d[PV_DI.TIME] ? String(d[PV_DI.TIME]) : '';
   }
-  function liveDdayTimePast(j, now) {
+  function liveDdayTimePast(j, now, digestMap) {
     if (!j || liveIsRolling(j)) return false;
-    return isDdayTimePast(j.deadline, liveDeadlineTime(j), now);
+    return isDdayTimePast(j.deadline, liveDeadlineTime(j, digestMap), now);
+  }
+  // v8.7.4.7 — 마감 날짜·시각이 지난 공고(지난 날짜 포함) 숨김. 날짜만 있는 공고는 당일 23:59까지 유효.
+  function liveDeadlinePast(j, now, digestMap) {
+    if (!j || liveIsRolling(j)) return false;
+    return isDeadlinePast(j.deadline, liveDeadlineTime(j, digestMap), now);
   }
   function homeCompareLatest(a, b) {
     var sa = String(a.posted || ''), sb = String(b.posted || '');
@@ -2431,7 +2585,7 @@
     var list = [];
     for (var i = 0; i < pool.length; i++) {
       var j = pool[i];
-      if (liveDdayTimePast(j, nw)) continue;   // v8.7.4.4 — 같은 날 마감 시각이 지난 D-DAY 공고는 숨김
+      if (liveDeadlinePast(j, nw)) continue;   // v8.7.4.7 — 마감 날짜·시각이 지난 공고(지난 날짜 포함)는 기본 목록에서 숨김
       if (st.src !== 'all' && j.src !== st.src) continue;
       if (st.reg !== 'all' && j.reg !== st.reg) continue;
       if (q && licNorm([j.title, j.org, j.cat, j.job].join(' ')).indexOf(q) === -1) continue;
@@ -4302,7 +4456,7 @@
     var byName = {};
     for (var i = 0; i < fields.length; i++) byName[fields[i].name] = fields[i];
     var sum = parsedSummary(p);
-    var req = pvRecordReq(p);
+    var req = pvRecordReq(p, j);
     var dg = LIVE_PARSED_DIGEST[id] || [];
     var v = state.profileSet ? pvVerdict(req, state.profile) : null;
     var dd = liveDday(j, today);
@@ -4677,9 +4831,11 @@
     if (!state.profileSet) { showToast('내 조건을 설정하면 지원 가능한 공고 마감을 한 번에 저장할 수 있어요'); return null; }
     var items = [], i;
     var pool = homeQualityPool();
+    var nw = kstNow();
     for (i = 0; i < pool.length; i++) {
       var j = pool[i], v = liveVerdictOf(j.id);
-      if (v && v.status === PV_AVAIL && !liveIsRolling(j)) items.push(icsItemForLive(j));
+      // v8.7.4.7 — 마감 날짜·시각이 지난 공고는 홈처럼 저장 대상에서도 제외
+      if (v && v.status === PV_AVAIL && !liveIsRolling(j) && !liveDeadlinePast(j, nw)) items.push(icsItemForLive(j));
     }
     for (i = 0; i < UNITS.length; i++) {
       var rec = UNITS[i], u = rec.unit;
