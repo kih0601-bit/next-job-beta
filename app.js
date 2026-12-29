@@ -2040,7 +2040,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2071,7 +2071,7 @@
     var h = [];
     h.push('<section class="specup-card specup-card-matched specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2085,7 +2085,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2430,8 +2430,13 @@
     if (v && v.status !== PV_AVAIL && v.minis && v.minis.length) {
       h.push('<div class="minis">' + v.minis.map(function (m) { return '<span class="mini ' + m.cls + '">' + esc(m.text) + '</span>'; }).join('') + '</div>');
     }
+    // v8.7.4.3 — 홈 카드 하단에서 감점 0인 '제한문구 없음 N건'은 뺀다(원문 근거 안에 이미 포함).
+    //   진짜 확인이 필요한 '원문 직접 확인 N건'(NEED − LIM, 상세 시트 미기재·미추출 주황 건수와 동일)만 있을 때 주황으로 남기고,
+    //   '원문 근거 N개 ›'는 왼쪽이 비어도 오른쪽에 붙인다(CSS margin-left:auto).
     var lim = d[PV_DI.LIM] | 0, ev = d[PV_DI.EV] | 0;
-    h.push('<div class="cfoot"><span>' + (lim > 0 ? '제한문구 없음 ' + lim + '건' : '') + '</span>'
+    var direct = Math.max(0, (d[PV_DI.NEED] | 0) - lim);
+    h.push('<div class="cfoot">'
+      + (direct > 0 ? '<span class="dr">원문 직접 확인 ' + direct + '건</span>' : '')
       + '<span class="link">' + (ev > 0 ? '원문 근거 ' + ev + '개 ›' : '공고 상세 ›') + '</span></div>');
     h.push('</div></article>');
     return h.join('');
