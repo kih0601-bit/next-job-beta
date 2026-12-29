@@ -644,6 +644,47 @@
     var parsedDigest = (raw.parsed_digest && typeof raw.parsed_digest === 'object' && !Array.isArray(raw.parsed_digest)) ? raw.parsed_digest : {};
     return { meta: raw.meta || {}, cols: cols, jobs: out, parsed: (raw.parsed && typeof raw.parsed === 'object' && !Array.isArray(raw.parsed)) ? raw.parsed : {}, parsedIndex: parsedIndex, parsedDigest: parsedDigest };
   }
+  // v8.7.4.5 — 고용형태(emp) 빈칸 보정: 나라일터·서울교육일자리포털 OpenAPI는 고용형태 항목이 없어
+  //   제목(title)·구분(cat)에 적힌 문구에서만 보수적으로 추정한다. 이미 emp 가 있으면 절대 덮지 않는다.
+  //   추정 근거가 약하면(자원봉사·봉사자 위촉, 정규교원 구분 등) 빈 값 유지 → 상세에 '원문 확인 필요'.
+  var EMP_INFER_BASIS = '제목·구분 기준';
+  function inferEmp(title, cat) {
+    var t = String(title == null ? '' : title).replace(/\s+/g, ' ');
+    var c = String(cat == null ? '' : cat).replace(/\s+/g, ' ');
+    var s = c + ' ' + t;
+    if (!s.trim()) return '';
+    // 0) 자원봉사자·봉사자 위촉, 배움터지킴이·안전지킴이 — 근로계약 고용형태가 아님 → 추정하지 않는다
+    if (/자원\s*봉사자|봉사자|배움터\s*지킴이|안전\s*지킴이/.test(t)) return '';
+    // 1) 기간제 — 가장 흔하고 명시적 · '인턴교사 … 기간제 교사'처럼 인턴과 겹쳐도 기간제 우선
+    if (/기간제/.test(s)) return '기간제';
+    // 2) 공무직 · 무기계약직 (둘 다 적혀 있으면 공무직)
+    if (/공무직/.test(s)) return '공무직';
+    if (/무기계약|무기직/.test(s)) return '무기계약직';
+    // 3) 임기제(일반·전문·시간선택제·한시임기제)
+    if (/임기제/.test(s)) return '임기제';
+    // 4) 인턴(청년·체험형·채용형·연구인턴)
+    if (/인턴/.test(s)) return '인턴';
+    // 5) 시간강사(계약제교원 ＞ 시간강사 구분 포함)
+    if (/시간강사/.test(s)) return '시간강사';
+    // 6) 대체근로자·대체인력·휴직/결원 대체(강사·교사) — '사립학교사무직원(정규직)' 구분이어도 정규직으로 보지 않는다
+    if (/대체근로자|대체인력|대체직원|휴직\s*대체|결원\s*대체|대체[^,]{0,8}(강사|교사)/.test(t)) return '계약직';
+    // 7) 계약직 · 촉탁직 · 위촉직 · 강사
+    if (/계약직/.test(s)) return '계약직';
+    if (/촉탁/.test(s)) return '촉탁직';
+    if (/위촉/.test(s)) return '위촉직';
+    if (/강사/.test(s)) return '강사';
+    // 8) 정규직 — 제목·구분에 '정규직'이 명시된 경우만(정규교원 구분은 '정규직' 문구가 아니라 보류)
+    if (/정규직/.test(s)) return '정규직';
+    return '';
+  }
+  function liveEmpOf(j) {
+    // 원본 emp 가 있으면 그대로(덮지 않음). 없으면 제목·구분에서 추정 → { text, inferred }
+    if (!j) return { text: '', inferred: false };
+    var raw = String(j.emp == null ? '' : j.emp).replace(/\s+/g, ' ').trim();
+    if (raw) return { text: raw, inferred: false };
+    var g = inferEmp(j.title, j.cat);
+    return g ? { text: g, inferred: true } : { text: '', inferred: false };
+  }
   // v8.7 — 첨부 공고문 판독 결과(parsed) 순수 헬퍼
   var PARSED_FIELD_ORDER = ['모집분야', '채용인원', '학력', '경력', '필수 자격증', '지역', '급여/보수', '근무시간', '접수마감'];
   var PARSED_STATUS = { OK: '확인됨', NEED: '원문 확인 필요', API: 'API 메타로 보완' };
@@ -1452,6 +1493,7 @@
     onboardingProfile: onboardingProfile, onboardingReady: onboardingReady,
     ONBOARDING_REGION_ALL: ONBOARDING_REGION_ALL, ONBOARDING_CERT_CHIPS: ONBOARDING_CERT_CHIPS, ONBOARDING_EMPLOYMENT: ONBOARDING_EMPLOYMENT,
     LIVE_SOURCES: LIVE_SOURCES, LIVE_RULES: LIVE_RULES, LIVE_PAGE_SIZE: LIVE_PAGE_SIZE,
+    inferEmp: inferEmp, liveEmpOf: liveEmpOf, EMP_INFER_BASIS: EMP_INFER_BASIS,
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
     kstNow: kstNow, isDeadlinePast: isDeadlinePast, isDdayTimePast: isDdayTimePast, shortDateKo: shortDateKo, dotDateKo: dotDateKo, liveScanCounts: liveScanCounts,
@@ -2052,7 +2094,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2085,7 +2127,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2103,7 +2145,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2211,12 +2253,13 @@
     var isParsed = hasParsedDetail(j.id);
     var due = !dd.rolling && dd.days != null && dd.days >= 0 && dd.days <= 3;
     var pay = livePayText(j);
+    var emp = liveEmpOf(j);
     var h = [];
     h.push('<article class="lcard v873" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="' + esc(j.track) + '" data-rule="' + esc(j.rule) + '"' + (isParsed ? ' data-parsed="1"' : '') + (j.track === 'license_fact' ? ' data-lcat="' + esc(licenseCatOf(j)) + '"' : '') + ' aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
     h.push('<div class="lc-top"><span class="lc-org">' + esc(j.org || '기관 미상') + '</span><span class="lc-badges">' + liveCardBadgesHtml(j, today, isParsed) + '</span></div>');
     h.push('<h3 class="lc-title">' + esc(j.title || '(제목 없음)') + '</h3>');
     h.push('<div class="lc-line3">');
-    h.push('<span class="l3-reg">' + esc(j.reg || '—') + '</span><span class="sep">·</span><span class="l3-emp">' + esc(j.emp || '—') + '</span><span class="sep">·</span>');
+    h.push('<span class="l3-reg">' + esc(j.reg || '—') + '</span><span class="sep">·</span><span class="l3-emp"' + (emp.inferred ? ' title="' + esc(EMP_INFER_BASIS) + ' 추정 — 원문 확인"' : '') + '>' + esc(emp.text || '—') + '</span><span class="sep">·</span>');
     h.push('<span class="l3-dl">' + (dd.rolling ? '상시 모집' : '마감 ' + esc(shortDateKo(j.deadline))) + '</span> <span class="dd' + (due ? ' due' : '') + '">' + esc(dd.label) + '</span>');
     if (pay) h.push('<span class="pay">' + esc(pay) + '</span>');
     h.push('</div></article>');
@@ -3351,6 +3394,7 @@
   function plannerLiveRow(j, today) {
     var dd = liveDday(j, today);
     var pay = livePayText(j);
+    var emp = liveEmpOf(j);
     var h = [];
     h.push('<article class="day-item live-item has-my" data-lid="' + esc(j.id) + '">');
     h.push(orgMarkHtml(j.org));
@@ -3360,7 +3404,7 @@
     h.push('<div class="di-meta">');
     h.push('<button type="button" class="di-fav on" data-action="live-like" data-lid="' + esc(j.id) + '" aria-pressed="true" aria-label="관심 해제">★ 관심</button>');
     h.push('<span class="pl-auto">✓ 자동 저장됨</span>');
-    h.push('<span class="di-when">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (pay ? ' · ' + esc(pay) : '') + '</span>');
+    h.push('<span class="di-when">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</span>');
     h.push('</div>');
     h.push('<div class="di-actions">');
     h.push('<a class="di-link" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>');
@@ -3626,11 +3670,12 @@
   function statusLiveCard(j, today) {
     var dd = liveDday(j, today);
     var pay = livePayText(j);
+    var emp = liveEmpOf(j);
     var h = [];
     h.push('<div class="st-card live" data-lid="' + esc(j.id) + '">');
     h.push('<div class="sc-top"><div style="min-width:0"><div class="sc-org">' + esc(j.org || '기관 미상') + '</div>'
       + '<div class="sc-name">' + esc(j.title || '') + '</div>'
-      + '<div class="sc-meta">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (pay ? ' · ' + esc(pay) : '') + '</div></div>'
+      + '<div class="sc-meta">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</div></div>'
       + '<div class="sc-side">' + liveCardBadgesHtml(j, today, hasParsedDetail(j.id)) + '</div></div>');
     h.push('<div class="sc-actions">');
     h.push('<button type="button" data-action="live-like" data-lid="' + esc(j.id) + '">★ 관심 해제</button>');
@@ -4269,7 +4314,8 @@
     h.push('<div class="ps-topbar"><h2 id="sheetTitle">공고 상세</h2><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
     h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + homeVdBadgeHtml(v) + (dd.rolling ? '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">상시 모집</span>' : '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">' + esc(dd.label) + ' · ' + esc(shortDateKo(j.deadline)) + (dg[PV_DI.TIME] ? ' ' + esc(dg[PV_DI.TIME]) : '') + '</span>') + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
-    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
+    var empP = liveEmpOf(j);
+    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (empP.text ? ' · ' + esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
       + (state.profileSet ? ' · <span class="excond' + (isEx ? ' ex' : '') + '">' + esc(homeCondLabel()) + '</span>' : '') + '</div>');
     // ① 판정 배지 + 사유 요약
     if (v) {
@@ -4378,7 +4424,7 @@
     h.push('<details class="acc" data-acc="api"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>API 원본 · 판독 주의사항<span class="sub">' + esc(srcName) + ' · 주의 ' + (sum.need + sum.api) + '</span></summary><div class="acc-b">');
     h.push('<div class="kv"><span class="k">출처</span><span class="v">' + esc(srcName) + ' (공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + ')</span></div>');
     h.push('<div class="kv"><span class="k">공고 ID</span><span class="v">' + esc(j.id) + '</span></div>');
-    h.push('<div class="kv"><span class="k">지역 · 고용</span><span class="v">' + esc(j.reg || '—') + ' · ' + esc(j.emp || '—') + '</span></div>');
+    h.push('<div class="kv"><span class="k">지역 · 고용</span><span class="v">' + esc(j.reg || '—') + ' · ' + (empP.text ? esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '—') + '</span></div>');
     h.push('<div class="kv"><span class="k">등록 · 마감</span><span class="v">' + esc(j.posted || '—') + ' · ' + esc(String(j.deadline || '—').slice(0, 10)) + '</span></div>');
     h.push('<div class="kv"><span class="k">원문 URL</span><span class="v">' + esc(j.url) + '</span></div>');
     h.push('<div class="kv"><span class="k">판독</span><span class="v">확인됨 ' + sum.ok + '필드 · 원문 확인 필요 ' + (sum.need + sum.api) + '필드(제한문구 없음 ' + (dg[PV_DI.LIM] | 0) + ' · 원문 직접 확인 ' + ((sum.need + sum.api) - (dg[PV_DI.LIM] | 0)) + ') · 판독 참고 메모 ' + ((p.notes || []).length) + '건</span></div>');
@@ -4412,10 +4458,11 @@
     h.push('<div class="ps-topbar"><h2 id="sheetTitle">공고 상세</h2><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
     h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + liveCardBadgesHtml(j, today, hasParsedDetail(id)) + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
-    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
+    var empD = liveEmpOf(j);
+    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (empD.text ? ' · ' + esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
     h.push('<div class="tbl ps-summary">');
     h.push('<div class="row"><div class="k">근무지</div><div class="v">' + esc(j.reg || '원문 확인 필요') + '</div></div>');
-    h.push('<div class="row"><div class="k">고용형태</div><div class="v">' + esc(j.emp || '원문 확인 필요') + '</div></div>');
+    h.push('<div class="row"><div class="k">고용형태</div><div class="v">' + (empD.text ? esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '원문 확인 필요') + '</div></div>');
     if (j.cat) h.push('<div class="row"><div class="k">구분</div><div class="v">' + esc(j.cat) + '</div></div>');
     if (j.job) h.push('<div class="row"><div class="k">모집분야</div><div class="v">' + esc(j.job) + '</div></div>');
     h.push('<div class="row"><div class="k">급여</div><div class="v' + (pay ? '' : ' need') + '">' + (pay ? esc(pay) : '원문 확인 필요') + '</div></div>');
@@ -4606,11 +4653,12 @@
     return ics;
   }
   function icsItemForLive(j) {
+    var emp = liveEmpOf(j);
     return {
       uid: 'nextjob-live-' + String(j.id).replace(/[^A-Za-z0-9]/g, '-'),
       date: String(j.deadline || '').slice(0, 10),
       title: '[NEXT JOB] ' + (j.org || '') + ' — ' + (j.title || '') + ' 마감',
-      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (j.emp ? ' · ' + j.emp : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 매일 아침 수집 공식 목록(공고 목록 · 원문 확인)',
+      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (emp.text ? ' · ' + emp.text : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 매일 아침 수집 공식 목록(공고 목록 · 원문 확인)',
       url: j.url
     };
   }
