@@ -1273,6 +1273,18 @@
     }
     return false;
   }
+  function isDdayTimePast(dateStr, timeStr, now) {
+    // v8.7.4.4 — 같은 날(D-DAY) 마감 시각(HH:MM) 경과 판정(홈 기본 목록 · 다가오는 일정 공용 · now 주입 가능).
+    //   · 날짜가 오늘이고 HH:MM 시각이 있을 때만 그 시각 이상이면 true(예: 12.29 13:00 마감 → 14:35 현재 true).
+    //   · 날짜만 있는 공고(시각 없음)는 당일 23:59까지 유효 → false · 지난 날짜 공고는 기존 정렬·표시를 그대로 둔다(이 함수는 false).
+    var ds = String(dateStr || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ds) || ds.slice(0, 4) === '9999') return false;
+    var n = now || kstNow();
+    if (ds !== n.date) return false;
+    var tm = String(timeStr || '').trim();
+    if (!/^\d{1,2}:\d{2}/.test(tm)) return false;
+    return isDeadlinePast(ds, tm, n);
+  }
   function shortDateKo(dateStr) {
     var ds = String(dateStr || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return '';
@@ -1442,7 +1454,7 @@
     LIVE_SOURCES: LIVE_SOURCES, LIVE_RULES: LIVE_RULES, LIVE_PAGE_SIZE: LIVE_PAGE_SIZE,
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
-    kstNow: kstNow, isDeadlinePast: isDeadlinePast, shortDateKo: shortDateKo, dotDateKo: dotDateKo, liveScanCounts: liveScanCounts,
+    kstNow: kstNow, isDeadlinePast: isDeadlinePast, isDdayTimePast: isDdayTimePast, shortDateKo: shortDateKo, dotDateKo: dotDateKo, liveScanCounts: liveScanCounts,
     LIC_CAT_ORDER: LIC_CAT_ORDER, licenseCatOf: licenseCatOf, licenseCatCounts: licenseCatCounts, licenseCatList: licenseCatList, sanitizeLicenseCats: sanitizeLicenseCats,
     PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
     PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
@@ -2040,7 +2052,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2059,23 +2071,29 @@
     h.push('</div>');
     return h.join('');
   }
-  // v8.7.4.2 — 실시간 홈에도 SPEC UP 카드를 바로 노출한다(조건을 입력했고 후보 자격증이 1개 이상일 때만).
+  // v8.7.4.2 — 실시간 홈에도 SPEC UP 카드를 바로 노출한다.
   //   · 43공고(2026-12-25 스냅샷) 기준 계산이라 '43공고 기준' 필은 그대로 정직하게 유지한다.
   //   · 첫 공고 카드가 첫 화면 위로 보이도록 패딩·엠블럼·칩을 줄인 컴팩트 카드(specup-live).
-  //   · 조건 미입력이면 그리지 않는다(빈 홈 정리) · 후보 0건이면 그리지 않는다.
+  //   · 조건 미입력이면 그리지 않는다(빈 홈 정리).
+  //   · v8.7.4.4 — 조건을 입력했는데 후보가 0건이어도 카드를 숨기지 않는다: 가짜 '+N곳' 없이 정직한 1줄
+  //     ('현재 기준(43공고)에서는 1개 추가로 새로 열리는 공고가 없어요') · 엠블럼 · '43공고 기준' 필은 유지.
   function specupLiveCardHtml() {
     if (!state.profileSet) return '';
     var res = specupResult();
-    if (!res.items.length) return '';
     var postings = META.counts.postings;
+    var hasItems = res.items.length > 0;
     var h = [];
-    h.push('<section class="specup-card specup-card-matched specup-live" id="specupHero" aria-label="스펙업">');
+    h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
-    h.push(specupChipsHtml(res, 3));
+    if (hasItems) {
+      h.push(specupChipsHtml(res, 3));
+    } else {
+      h.push('<p class="spc-zero" id="specupHeroZero">현재 기준(' + esc(postings) + '공고)에서는 1개 추가로 새로 열리는 공고가 없어요</p>');
+    }
     h.push('</section>');
     return h.join('');
   }
@@ -2085,7 +2103,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.3" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.4" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2341,6 +2359,17 @@
     if (!state.profileSet) return '';
     return isExamplePresetId(state.profile.presetId) ? ('예시 조건 ' + state.profile.presetId + '로 대조') : '내 조건으로 대조';
   }
+  // v8.7.4.4 — 같은 날(D-DAY) 마감 시각(HH:MM) 경과 공고 숨김(홈 기본 목록 · 다가오는 일정 · 달력 · 마감 지남 집계 공용)
+  //   · 마감 시각은 판독 다이제스트(TIME)에만 있다(live_jobs.js 의 deadline 은 날짜만).
+  //   · 날짜만 있는 공고(시각 없음)는 당일 23:59까지 정상 표시한다.
+  function liveDeadlineTime(j) {
+    var d = j ? LIVE_PARSED_DIGEST[j.id] : null;
+    return d && d[PV_DI.TIME] ? String(d[PV_DI.TIME]) : '';
+  }
+  function liveDdayTimePast(j, now) {
+    if (!j || liveIsRolling(j)) return false;
+    return isDdayTimePast(j.deadline, liveDeadlineTime(j), now);
+  }
   function homeCompareLatest(a, b) {
     var sa = String(a.posted || ''), sb = String(b.posted || '');
     if (sa !== sb) return sa > sb ? -1 : 1;
@@ -2348,13 +2377,15 @@
     if (da !== db) return da < db ? -1 : 1;
     return liveCompare(a, b);
   }
-  function homeFilteredJobs(includeFailed) {
+  function homeFilteredJobs(includeFailed, now) {
     var st = state.liveG, today = todayStr();
+    var nw = now || kstNow();
     var pool = state.homePartial ? homePartialPool() : homeQualityPool();
     var q = licNorm(st.q || '');
     var list = [];
     for (var i = 0; i < pool.length; i++) {
       var j = pool[i];
+      if (liveDdayTimePast(j, nw)) continue;   // v8.7.4.4 — 같은 날 마감 시각이 지난 D-DAY 공고는 숨김
       if (st.src !== 'all' && j.src !== st.src) continue;
       if (st.reg !== 'all' && j.reg !== st.reg) continue;
       if (q && licNorm([j.title, j.org, j.cat, j.job].join(' ')).indexOf(q) === -1) continue;
@@ -2464,9 +2495,9 @@
     h.push('</div></article>');
     return h.join('');
   }
-  function homeListWrapHtml() {
+  function homeListWrapHtml(now) {
     var st = state.liveG;
-    var filtered = homeFilteredJobs();
+    var filtered = homeFilteredJobs(false, now);
     var total = filtered.length;
     var shown = filtered.slice(0, st.limit);
     var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
@@ -2491,7 +2522,7 @@
       + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</span></div>');
     if (!state.homePartial && state.profileSet) {
       var nA = 0, nC = 0, nF = 0;
-      var fullList = homeFilteredJobs.call(null, true);
+      var fullList = homeFilteredJobs(true, now);
       for (var fi2 = 0; fi2 < fullList.length; fi2++) { var vf = liveVerdictOf(fullList[fi2].id); if (vf && vf.status === PV_AVAIL) nA++; else if (vf && vf.status === PV_CHECK) nC++; else if (vf && vf.status === PV_FAIL) nF++; }
       h.push('<div class="scan-counts" id="homeVerdictCounts">지원 가능 <b>' + nA + '</b> · 확인 필요 <b>' + nC + '</b>' + (nF > 0 ? ' · 조건 미달 ' + nF + '건은 기본 목록에서 숨김' : '') + '</div>');
     }
@@ -2515,7 +2546,7 @@
     }
     return h.join('');
   }
-  function renderLiveScanSection(today) {
+  function renderLiveScanSection(today, now) {
     var st = state.liveG;
     var hasFilter = !!(st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
     var h = [];
@@ -2523,7 +2554,7 @@
       h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="부분 추출 공고">');
       h.push('<div class="partial-head"><button type="button" class="link-btn" data-action="home-partial-back">‹ 홈으로</button><b>부분 추출 ' + homePartialPool().length + '건</b></div>');
       h.push('<p class="partial-note">첨부 공고문에서 확인된 항목이 4/9 이하인 공고예요. 기본 목록에는 넣지 않고 여기서만 보여 드려요 — 요건은 원문에서 직접 확인해 주세요.</p>');
-      h.push('<div id="liveGListWrap">' + homeListWrapHtml() + '</div>');
+      h.push('<div id="liveGListWrap">' + homeListWrapHtml(now) + '</div>');
       h.push('</section>');
       return h.join('');
     }
@@ -2551,7 +2582,7 @@
     if (state.scanFilterOpen) h.push(renderScanFilterPanel());
     // v8.7.4.2 — SPEC UP 카드를 실시간 홈에도 바로(정렬 칩 아래 · 목록 메타 위). 조건 입력 + 후보 1개 이상일 때만.
     h.push(specupLiveCardHtml());
-    h.push('<div id="liveGListWrap">' + homeListWrapHtml() + '</div>');
+    h.push('<div id="liveGListWrap">' + homeListWrapHtml(now) + '</div>');
     var legLabel = '원문 판정 43공고 · 스펙업 추천 보기';
     if (state.profileSet) {
       var cc = countsForShown();
@@ -2604,6 +2635,7 @@
   function renderHome() {
     var el = $('screen-home');
     var today = todayStr();
+    var now = kstNow();
     var h = [];
     // v8.7.3 — 홈 기본 화면: 3줄 스캔 실시간 목록(검색바 · 내 조건 · 전체/원문 판독/마감 임박).
     //   원문 판정 43공고 · 내 조건 맞춤 판정 · 스펙업 추천은 계층화된 별도 보기(homeLegacy)로 보존.
@@ -2616,7 +2648,7 @@
         return;
       }
     }
-    h.push(state.homeLegacy ? renderLegacyHome(today) : renderLiveScanSection(today));
+    h.push(state.homeLegacy ? renderLegacyHome(today) : renderLiveScanSection(today, now));
     el.innerHTML = h.join('');
   }
 
@@ -3206,7 +3238,7 @@
   function plannerIsPastJudged(p) { return isDeadlinePast(p && p.deadline && p.deadline.date, p && p.deadline && p.deadline.time, kstNow()); }
   function plannerIsPastLive(j) {
     if (!j || liveIsRolling(j)) return false;
-    return isDeadlinePast(j.deadline, null, kstNow());
+    return isDeadlinePast(j.deadline, liveDeadlineTime(j), kstNow());   // v8.7.4.4 — 감지 시각(HH:MM)까지 반영
   }
   function plannerLikedLive() {
     var out = [];
@@ -3246,7 +3278,7 @@
       if (liveIsRolling(j)) continue;
       var d = String(j.deadline || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today) continue;
-      if (isDeadlinePast(d, null, now)) continue;
+      if (isDeadlinePast(d, liveDeadlineTime(j), now)) continue;   // v8.7.4.4 — 같은 날 마감 시각 지난 공고는 달력 점에서도 숨김
       slot(d).saved++;
     }
     return map;
@@ -3369,7 +3401,7 @@
       var j = liked[k];
       if (liveIsRolling(j)) continue;
       if (String(j.deadline || '').slice(0, 10) !== sel) continue;
-      if (sel < today || isDeadlinePast(sel, null, now)) continue;
+      if (sel < today || isDeadlinePast(sel, liveDeadlineTime(j), now)) continue;
       out.live.push(j);
     }
     if (plannerSpOn()) {
@@ -3439,7 +3471,7 @@
       if (liveIsRolling(j)) continue;
       var d = String(j.deadline || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today) continue;
-      if (isDeadlinePast(d, null, now)) continue;
+      if (isDeadlinePast(d, liveDeadlineTime(j), now)) continue;   // v8.7.4.4 — 같은 날 마감 시각 지난 관심 공고는 다가오는 일정에서 숨김
       add(d, 'live', j);
     }
     if (plannerSpOn()) {
@@ -3671,7 +3703,8 @@
   // ---------- 내 조건 ----------
   // 필수/선택 칩 — 판정 규칙(judgeRules R1~R10)이 그 값을 실제로 쓰는지로만 나눈다.
   function rqChip(kind) { return '<em class="rq-chip ' + (kind === '필수' ? 'req' : 'opt') + '">' + kind + '</em>'; }
-  // v8.7.3 — 내 조건 다이어트: '면허직 포함 (611)' 한 줄 + ? 말풍선(모바일 탭 / PC 호버) + 스위치 · 7줄 설명문은 말풍선으로 이동
+  // v8.7.3 — 내 조건 다이어트: '면허직 포함' 한 줄 + ? 말풍선(모바일 탭 / PC 호버) + 스위치 · 7줄 설명문은 말풍선으로 이동
+  //   v8.7.4.4 — 제목 옆 괄호 숫자 '(611)' 제거(직렬 칩·? 도움말·토글 동작은 그대로)
   function tipHtml(key, text, small) {
     var open = state.tipOpen === key;
     return '<span class="tip-wrap' + (open ? ' open' : '') + '"><button type="button" class="q-mark" data-action="tip-toggle" data-tip="' + key + '" aria-label="' + (key === 'lic' ? '면허직 포함 설명' : '예시로 체험 설명') + '" aria-expanded="' + (open ? 'true' : 'false') + '">?</button>'
@@ -3684,7 +3717,7 @@
     var chosen = (state.licenseCats || []).filter(function (c) { return cats.some(function (x) { return x.key === c; }); });
     var h = [];
     h.push('<div class="sec license-unified-sec" id="licenseFactSec"><div class="lic-row">');
-    h.push('<b>면허직 포함 (' + esc(fmtNum(total)) + ')</b>');
+    h.push('<b>면허직 포함</b>');
     h.push(tipHtml('lic', '교사·간호·약사·사회복지 등 면허 필수 공고만 따로 봅니다. 켜면 아래에서 직렬을 고를 수 있어요. (일반 공고와 분리)'));
     h.push('<button type="button" class="switch' + (on ? ' on' : '') + '" id="licenseFactToggle" data-action="toggle-license-fact" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="면허직 포함"></button>');
     h.push('</div>');
