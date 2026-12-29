@@ -2040,11 +2040,43 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.2" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
     h.push('<div class="spc-div" aria-hidden="true"></div>');
+    return h.join('');
+  }
+  function specupChipsHtml(res, limit) {
+    var h = [];
+    h.push('<div class="spc-chips" role="group" aria-label="스펙업 후보 자격증">');
+    res.items.slice(0, limit || 3).forEach(function (it) {
+      h.push('<button type="button" class="spc-chip" data-action="specup-open" data-name="' + esc(it.name) + '" aria-label="' + esc(it.name) + ' +' + it.count + '곳 열리는 공고 보기">'
+        + '<span class="spc-chip-label">' + esc(specupChipLabel(it.name)) + '</span>'
+        + '<span class="spc-chip-count">+' + it.count + '곳</span>'
+        + '<span class="spc-chip-arrow" aria-hidden="true">›</span></button>');
+    });
+    h.push('</div>');
+    return h.join('');
+  }
+  // v8.7.4.2 — 실시간 홈에도 SPEC UP 카드를 바로 노출한다(조건을 입력했고 후보 자격증이 1개 이상일 때만).
+  //   · 43공고(2026-12-25 스냅샷) 기준 계산이라 '43공고 기준' 필은 그대로 정직하게 유지한다.
+  //   · 첫 공고 카드가 첫 화면 위로 보이도록 패딩·엠블럼·칩을 줄인 컴팩트 카드(specup-live).
+  //   · 조건 미입력이면 그리지 않는다(빈 홈 정리) · 후보 0건이면 그리지 않는다.
+  function specupLiveCardHtml() {
+    if (!state.profileSet) return '';
+    var res = specupResult();
+    if (!res.items.length) return '';
+    var postings = META.counts.postings;
+    var h = [];
+    h.push('<section class="specup-card specup-card-matched specup-live" id="specupHero" aria-label="스펙업">');
+    h.push('<div class="spc-top">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
+    h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
+    h.push('</div>');
+    h.push(specupChipsHtml(res, 3));
+    h.push('</section>');
     return h.join('');
   }
   function specupHeroHtml() {
@@ -2053,7 +2085,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.2" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.2" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2069,17 +2101,9 @@
       return h.join('');
     }
     // ② 조건 설정 · 후보 있음 — 실측 후보 자격증 칩(최대 3개)만. 공고 미리보기 줄은 넣지 않는다.
-    var chips = res.items.slice(0, 3);
     h.push('<section class="specup-card specup-card-matched" id="specupHero" aria-label="스펙업">');
     h.push(specupHeroTopHtml(postings));
-    h.push('<div class="spc-chips" role="group" aria-label="스펙업 후보 자격증">');
-    chips.forEach(function (it) {
-      h.push('<button type="button" class="spc-chip" data-action="specup-open" data-name="' + esc(it.name) + '" aria-label="' + esc(it.name) + ' +' + it.count + '곳 열리는 공고 보기">'
-        + '<span class="spc-chip-label">' + esc(specupChipLabel(it.name)) + '</span>'
-        + '<span class="spc-chip-count">+' + it.count + '곳</span>'
-        + '<span class="spc-chip-arrow" aria-hidden="true">›</span></button>');
-    });
-    h.push('</div>');
+    h.push(specupChipsHtml(res, 3));
     h.push('<p class="spc-hint">자격증을 누르면 열리는 공고 시트가 바로 열립니다</p>');
     h.push('</section>');
     return h.join('');
@@ -2367,10 +2391,12 @@
     return '<span class="vd no">✗ 조건 미달</span>';
   }
   function homeDdayLine(j, d, today) {
+    // v8.7.4.2 — 마감(D-DAY / D-N · 날짜)은 '✓ 지원 가능' 배지와 같은 높이·여백·굵기의 빨간 박스 필 배지로.
+    //   D-DAY(today)는 진한 빨강(흰 글자), D-N(soon·far)은 연한 빨강, 마감 지남(past)·상시(rolling)는 회색.
     var dd = liveDday(j, today);
-    if (dd.rolling) return '<span class="dl">상시 모집</span>';
+    if (dd.rolling) return '<span class="dl roll">상시 모집</span>';
     var tm = d && d[PV_DI.TIME] ? ' ' + esc(d[PV_DI.TIME]) : '';
-    var cls = 'dl' + (dd.tone === 'today' ? ' due' : dd.tone === 'soon' ? ' soon' : '');
+    var cls = 'dl' + (dd.tone === 'today' ? ' due' : dd.tone === 'soon' ? ' soon' : dd.tone === 'past' ? ' past' : '');
     return '<span class="' + cls + '"><b>' + esc(dd.label) + '</b> · ' + esc(shortDateKo(j.deadline)) + tm + '</span>';
   }
   function homeStarHtml(j) {
@@ -2383,7 +2409,8 @@
     var v = state.profileSet ? liveVerdictOf(j.id) : null;
     var tile = d[PV_DI.TILE] || '일반';
     // v8.7.4.1 핫픽스: '✓ 지원 가능' 카드에서는 배지·미니 체크('학력 ✓ · 경력 ✓')와 중복되는 초록 한 줄('확인된 요건 모두 충족…')을 그리지 않는다.
-    // pvVerdict.core 는 상세 시트 배너에서 그대로 쓰고, '? 확인 필요' 1줄 사유는 카드에 유지한다.
+    // v8.7.4.2: 같은 이유로 '✓ 지원 가능' 카드에서는 미니 체크 행(.minis '학력 ✓ · 경력 ✓')도 그리지 않는다(배지가 자격을 대신 · 상세 1:1 대조·원문 근거는 유지).
+    // pvVerdict.core 는 상세 시트 배너에서 그대로 쓰고, '? 확인 필요' 1줄 사유·미니 체크는 카드에 유지한다.
     var core = v ? (v.status === PV_AVAIL ? '' : v.core) : pvFactLine(req);
     var coreCls = v ? (v.status === PV_FAIL ? 'no' : 'chk') : '';
     var h = [];
@@ -2400,7 +2427,7 @@
       + '<div class="fact"><span class="fk">지역</span><span class="fv">' + esc(d[PV_DI.REG_SHORT] || (j.reg || '—')) + '</span></div>'
       + '<div class="fact"><span class="fk">근무</span><span class="fv">' + esc(d[PV_DI.HOURS] || '—') + '</span></div>'
       + '</div>');
-    if (v && v.minis && v.minis.length) {
+    if (v && v.status !== PV_AVAIL && v.minis && v.minis.length) {
       h.push('<div class="minis">' + v.minis.map(function (m) { return '<span class="mini ' + m.cls + '">' + esc(m.text) + '</span>'; }).join('') + '</div>');
     }
     var lim = d[PV_DI.LIM] | 0, ev = d[PV_DI.EV] | 0;
@@ -2517,6 +2544,8 @@
     });
     h.push('</div>');
     if (state.scanFilterOpen) h.push(renderScanFilterPanel());
+    // v8.7.4.2 — SPEC UP 카드를 실시간 홈에도 바로(정렬 칩 아래 · 목록 메타 위). 조건 입력 + 후보 1개 이상일 때만.
+    h.push(specupLiveCardHtml());
     h.push('<div id="liveGListWrap">' + homeListWrapHtml() + '</div>');
     var legLabel = '원문 판정 43공고 · 스펙업 추천 보기';
     if (state.profileSet) {
