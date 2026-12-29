@@ -840,6 +840,10 @@ details.orig-details[open] > summary::after{transform:rotate(180deg);}
 .sp-unit .u-name{flex:1; min-width:0; font-size:12px; font-weight:700; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 .sp-unit .badge{height:20px; padding:0 6px; font-size:10.5px; border-radius:6px;}
 .sp-unit .dday{height:20px; padding:0 6px; font-size:10.5px; border-radius:6px;}
+/* v8.7.4.8 — 실시간 스펙업 행: 공고명 2줄까지 표시 · 판정 배지(✓ 지원 가능 / ? 확인 필요) · 마감(D-N) */
+.sp-unit.lv .u-name{white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.35; word-break:keep-all;}
+.sp-unit.lv .vd{height:20px; padding:0 6px; font-size:10.5px; border-radius:6px;}
+.specup-foot.legacy-note{border-top:0; padding-top:1px; margin-top:1px;}
 .specup-empty{font-size:12px; color:var(--muted); line-height:1.5; word-break:keep-all;}
 .specup-foot{margin-top:9px; padding-top:8px; border-top:1px solid var(--line-soft); font-size:10.5px; color:var(--muted); line-height:1.5; word-break:keep-all;}
 
