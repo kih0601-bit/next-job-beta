@@ -2382,8 +2382,10 @@
     var req = pvDigestReq(d);
     var v = state.profileSet ? liveVerdictOf(j.id) : null;
     var tile = d[PV_DI.TILE] || '일반';
-    var core = v ? v.core : pvFactLine(req);
-    var coreCls = v ? (v.status === PV_AVAIL ? 'ok' : v.status === PV_FAIL ? 'no' : 'chk') : '';
+    // v8.7.4.1 핫픽스: '✓ 지원 가능' 카드에서는 배지·미니 체크('학력 ✓ · 경력 ✓')와 중복되는 초록 한 줄('확인된 요건 모두 충족…')을 그리지 않는다.
+    // pvVerdict.core 는 상세 시트 배너에서 그대로 쓰고, '? 확인 필요' 1줄 사유는 카드에 유지한다.
+    var core = v ? (v.status === PV_AVAIL ? '' : v.core) : pvFactLine(req);
+    var coreCls = v ? (v.status === PV_FAIL ? 'no' : 'chk') : '';
     var h = [];
     h.push('<article class="lcard v874" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="general" data-vs="' + esc(v ? v.status : '') + '" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
     h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
