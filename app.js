@@ -892,7 +892,10 @@
     var s = String(text || '');
     if (/경력\s*무관|경력무관|경력\s*제한\s*(?:이\s*)?없|경력\s*불문/.test(s)) return { r: 'ok', any: true, label: '무관' };
     if (/최대\s*\d+\s*년\s*까지\s*경력\s*인정|경력\s*불인정/.test(s)) return { r: 'need', why: '경력 인정 기준 — 원문 확인' };
-    if (/신입\s*(?:채용|가능|지원)|무경력/.test(s) && !/\d+\s*년\s*이상/.test(s)) return { r: 'ok', any: true, label: '신입 가능' };
+    // v8.7.4.6 — '실무경력·직무경력·근무경력·업무경력·전무경력' 안의 '무경력' 부분 문자열 오매칭 방지:
+    //              앞 글자가 한글이 아닐 때(문자열 시작·공백·기호)만 '무경력'으로 본다.
+    //              또 '6개월 이상' 같은 개월 단위 요건이 있으면 신입 가능으로 단정하지 않는다.
+    if (/(?:^|[^가-힣])무경력|신입\s*(?:채용|가능|지원)/.test(s) && !/\d+(?:\.\d+)?\s*(?:년|개월)\s*이상/.test(s)) return { r: 'ok', any: true, label: '신입 가능' };
     if (/\d+\s*년\s*(?:미만|이하)/.test(s) && !/\d+\s*년\s*이상/.test(s)) return { r: 'need', why: '경력 상한 요건 — 원문 확인' };
     var ys = [], m;
     var rx = /(\d+(?:\.\d+)?)\s*년\s*이상/g;
@@ -2094,7 +2097,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2127,7 +2130,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2145,7 +2148,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.5" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.6" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
