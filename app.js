@@ -702,6 +702,439 @@
     }
     return out;
   }
+  // =====================================================================
+  // v8.7.4 — 첨부 공고문 판독 ↔ 내 조건 1:1 대조 엔진 (순수 코어 · DOM 없음)
+  //   · 입력: parsed_digest 항목(19칸 배열) 또는 판독 레코드(상세 시트) + 내 조건 profile
+  //   · 원칙: 명시된 요건만 대조 · 제한 미기재(서류 내 제한문구 없음)는 감점 아님
+  //           · 직무별 상이·전공 등 단정 불가 → 확인 필요 · 명확한 불일치만 조건 미달
+  //   · 3단계 상태: 0 명시됨 / 1 제한 미기재(회색) / 2 원문 직접 확인(주황)
+  // =====================================================================
+  var QUALITY_CUT_MIN = 5;
+  var PV_AVAIL = 'avail', PV_CHECK = 'check', PV_FAIL = 'fail';
+  var PV_LABEL = { avail: '지원 가능', check: '확인 필요', fail: '조건 미달' };
+  var PV_DI = { NEED: 0, PAY: 1, OK: 2, EV: 3, LIM: 4, TILE: 5, COUNT: 6, PAYCARD: 7, HOURS: 8, UNITS: 9, EDU_T: 10, EDU_X: 11, EXP_T: 12, EXP_X: 13, LIC_T: 14, LIC_X: 15, REG_T: 16, REG_X: 17, REG_SHORT: 18, TIME: 19 };
+  var TIER_STATED = 0, TIER_NORESTRICT = 1, TIER_DIRECT = 2;
+  var PV_SEP = ' \u23ce ';
+  var PV_RESTRICT = ['학력', '경력', '필수 자격증'];
+  var PV_UNCLEAN_RX = /이미지|OCR|스캔|표 레이아웃/;
+  var PV_CITY_PROV = { '포항': '경북', '경주': '경북', '김천': '경북', '안동': '경북', '구미': '경북', '영주': '경북', '영천': '경북', '상주': '경북', '문경': '경북', '경산': '경북', '의성': '경북', '청송': '경북', '영양': '경북', '영덕': '경북', '청도': '경북', '고령': '경북', '성주': '경북', '칠곡': '경북', '예천': '경북', '봉화': '경북', '울진': '경북', '군위': '대구' };
+  var PV_PROV_SHORT = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
+  var PV_PROV_LONG = { '서울특별시': '서울', '부산광역시': '부산', '대구광역시': '대구', '인천광역시': '인천', '광주광역시': '광주', '대전광역시': '대전', '울산광역시': '울산', '세종특별자치시': '세종', '경기도': '경기', '강원특별자치도': '강원', '강원도': '강원', '충청북도': '충북', '충청남도': '충남', '전북특별자치도': '전북', '전라북도': '전북', '전라남도': '전남', '경상북도': '경북', '경상남도': '경남', '제주특별자치도': '제주', '제주도': '제주' };
+
+  function parsedRecordUnclean(rec) {
+    if (!rec) return true;
+    if (rec.synthetic) return true;
+    var notes = rec.notes || [];
+    for (var i = 0; i < notes.length; i++) if (PV_UNCLEAN_RX.test(String(notes[i] || ''))) return true;
+    return false;
+  }
+  function parsedFieldTier(rec, fn) {
+    // 0 명시됨 / 1 제한 미기재(서류 내 제한문구 없음) / 2 원문 직접 확인
+    var f = (rec && rec.fields && rec.fields[fn]) || {};
+    var st = f.status;
+    if (st === PARSED_STATUS.OK) return TIER_STATED;
+    if (st === PARSED_STATUS.API) return TIER_DIRECT;
+    if (f.need && f.need.length) return TIER_DIRECT;
+    if (PV_RESTRICT.indexOf(fn) !== -1 && !parsedRecordUnclean(rec)) return TIER_NORESTRICT;
+    return TIER_DIRECT;
+  }
+  function parsedFieldNote(rec, fn) {
+    // '원문 직접 확인'인 항목에 붙는 짧은 이유(추출 실패 원인) — 확인된 데이터의 메모에서만 만든다.
+    var f = (rec && rec.fields && rec.fields[fn]) || {};
+    if (f.status === PARSED_STATUS.API) return 'API 목록 정보로 보완';
+    if (f.need && f.need.length) {
+      for (var i = 0; i < f.need.length; i++) {
+        var n = f.need[i].note || '';
+        if (/인용|접지|연속 일치/.test(n)) return '표 셀 인용 불일치 — 원문 확인';
+        if (n) return n.length > 22 ? n.slice(0, 21) + '…' : n;
+      }
+      return '근거 문장 확인 실패 — 원문 확인';
+    }
+    if (rec && rec.synthetic) return '첨부 공고문 없음 — API 요약문만';
+    var notes = (rec && rec.notes) || [];
+    for (var j = 0; j < notes.length; j++) {
+      var t = String(notes[j] || '');
+      if (/이미지/.test(t)) return '일부 페이지 이미지 — 원문 확인';
+      if (/OCR|스캔/.test(t)) return '스캔 PDF OCR 복구 — 원문 확인';
+      if (/표 레이아웃/.test(t)) return '표 레이아웃 — 원문 확인';
+      if (/잘못 잡혔|오매핑/.test(t) && fn === '근무시간') return '표기 오매핑 정정';
+    }
+    return '';
+  }
+  function parsedConfirmedCount(rec) {
+    var c = 0, fields = (rec && rec.fields) || {};
+    for (var i = 0; i < PARSED_FIELD_ORDER.length; i++) { var f = fields[PARSED_FIELD_ORDER[i]]; if (f && f.status === PARSED_STATUS.OK) c++; }
+    return c;
+  }
+  function parsedQualityPass(rec) { return parsedConfirmedCount(rec) >= QUALITY_CUT_MIN; }
+
+  function pvSplit(txt) {
+    var s = String(txt == null ? '' : txt);
+    return s ? s.split(PV_SEP) : [];
+  }
+  function pvProvsIn(text) {
+    var s = String(text || ''), out = [];
+    for (var lng in PV_PROV_LONG) { if (Object.prototype.hasOwnProperty.call(PV_PROV_LONG, lng) && s.indexOf(lng) !== -1) { var sh = PV_PROV_LONG[lng]; if (out.indexOf(sh) === -1) out.push(sh); s = s.split(lng).join(' '); } }
+    for (var i = 0; i < PV_PROV_SHORT.length; i++) if (s.indexOf(PV_PROV_SHORT[i]) !== -1 && out.indexOf(PV_PROV_SHORT[i]) === -1) out.push(PV_PROV_SHORT[i]);
+    for (var city in PV_CITY_PROV) { if (Object.prototype.hasOwnProperty.call(PV_CITY_PROV, city) && s.indexOf(city) !== -1) { var p = PV_CITY_PROV[city]; if (out.indexOf(p) === -1) out.push(p); } }
+    return out;
+  }
+
+  function pvEduRank(edu) {
+    // 내 조건 학력(초졸1 … 박사7) 순위 — 43공고 판정의 eduRank 와 달리 '전문대졸'을 '대졸'보다 아래로 정확히 센다.
+    var e = String(edu || '').trim();
+    if (!e) return 0;
+    if (EDU_ORDER.indexOf(e) !== -1) return EDU_ORDER.indexOf(e);
+    if (/박사/.test(e)) return 7;
+    if (/석사/.test(e)) return 6;
+    if (/전문대|초대졸/.test(e)) return 4;
+    if (/학사|대졸|대학교/.test(e)) return 5;
+    if (/고졸|고등학교/.test(e)) return 3;
+    if (/중졸/.test(e)) return 2;
+    if (/초졸/.test(e)) return 1;
+    if (/무관|불문|제한/.test(e)) return 0;
+    return 0;
+  }
+
+  // ---- 학력 한 대안 판정 ----
+  function pvEduAlt(alt, profile) {
+    var s = String(alt || '').trim();
+    if (!s) return { r: 'need' };
+    if (/학력\s*[·ㆍ,]?\s*경력\s*무관|학력\s*무관|학력\s*제한\s*(?:이\s*)?없|학력\s*불문|학력제한\s*없음|학벌\s*[·ㆍ]?\s*성별\s*제한\s*없음|전공\s*무관/.test(s)) return { r: 'ok', any: true, label: '학력 무관' };
+    var hasMajor = /관련\s*학과|관련\s*전공|해당\s*학과|학과를?\s*졸업|전공자|관련\s*계통|관련\s*학부|관련\s*분야\s*(?:의\s*)?(?:학사|석사|박사|학위|학과|전공)|관련분야\s*(?:학사|석사|박사|학위)/.test(s);
+    var up = s.match(/(석사|학사|박사|전문대|대졸|고졸)\s*학?위?\s*(?:소지자?)?\s*이하/);
+    var upRank = up ? ({ '박사': 7, '석사': 6, '학사': 5, '대졸': 5, '전문대': 4, '고졸': 3 })[up[1]] : null;
+    var t = s.replace(/전문대학|전문대|초대졸/g, ' §전문대§ ');
+    var rank = 0;
+    var rx = [['박사', 7, /박사/], ['석사', 6, /석사/], ['학사', 5, /학사|대졸|대학교|4년제|대학\s*(?:이상|졸업|과정)/], ['전문대', 4, /§전문대§|2·3년제|2,3년제/], ['고졸', 3, /고등학교|고졸/], ['중졸', 2, /중학교|중졸/], ['초졸', 1, /초등학교|초졸/]];
+    for (var i = 0; i < rx.length; i++) if (rx[i][2].test(t)) { rank = rx[i][1]; break; }
+    if (rank) {
+      if (upRank != null) return { r: 'threshold', rank: rank, upper: upRank, needRank: rank, label: up[0] + ' → ' + rx.filter(function (x) { return x[1] === rank; })[0][0] + '학위 이하' };
+      return { r: 'threshold', rank: rank, needRank: rank, major: hasMajor, label: rx.filter(function (x) { return x[1] === rank; })[0][0] + '학위' };
+    }
+    if (hasMajor) return { r: 'need', major: true };
+    return { r: 'need' };
+  }
+  function pvTextTrunc(t) { return /…$/.test(String(t || '')); }   // 다이제스트 요건 텍스트가 길이 제한으로 잘린 경우 → 미달 단정 금지
+  function pvEduItem(text, profile) {
+    var alts = String(text || '').split(/\s*또는\s*|\s*\/\s*/);
+    var anyOk = null, need = null, fail = null;
+    var myRank = pvEduRank(String(profile.education || ''));
+    var eduBlank = myRank === 0;   // v8.7.4: 학력을 입력하지 않았으면(빈 내 조건) 미달이 아니라 확인 필요
+    var myMajor = String(profile.major || '');
+    for (var i = 0; i < alts.length; i++) {
+      var a = pvEduAlt(alts[i], profile);
+      if (a.r === 'ok') { if (!anyOk) anyOk = a; continue; }
+      if (a.r === 'need') { if (!need) need = { why: a.major ? '전공 요건 — 원문 확인' : '학력 요건 — 원문 확인' }; continue; }
+      // threshold
+      if (a.major && !myMajor) { if (!need) need = { why: '전공 요건 — 원문 확인', major: true }; continue; }
+      if (a.upper != null) {
+        if (myRank && myRank <= a.upper) { if (!anyOk) anyOk = { label: a.label }; }
+        else if (eduBlank) { if (!need) need = { why: '학력 미입력' }; }
+        else if (!fail) fail = { label: a.label, needRank: a.needRank };
+        continue;
+      }
+      if (myRank >= a.rank) { if (!anyOk) anyOk = { label: a.label }; }
+      else if (eduBlank) { if (!need) need = { why: '학력 미입력' }; }
+      else if (!fail) fail = { label: a.label, needRank: a.rank };
+    }
+    if (anyOk) return { r: 'ok', label: anyOk.any ? '무관' : (anyOk.label || '충족') };
+    if (need && !fail) return { r: 'need', why: need.why };
+    if (eduBlank && !fail) return { r: 'need', why: '학력 미입력' };
+    if (fail && pvTextTrunc(text)) return { r: 'need', why: '학력 요건 일부만 확인 — 원문 확인' };
+    if (fail) return { r: 'fail', label: fail.label, needRank: fail.needRank, myRank: myRank };
+    return { r: 'need', why: '학력 요건 — 원문 확인' };
+  }
+
+  // ---- 경력 한 항목 ----
+  function pvExpItem(text) {
+    var s = String(text || '');
+    if (/경력\s*무관|경력무관|경력\s*제한\s*(?:이\s*)?없|경력\s*불문/.test(s)) return { r: 'ok', any: true, label: '무관' };
+    if (/최대\s*\d+\s*년\s*까지\s*경력\s*인정|경력\s*불인정/.test(s)) return { r: 'need', why: '경력 인정 기준 — 원문 확인' };
+    if (/신입\s*(?:채용|가능|지원)|무경력/.test(s) && !/\d+\s*년\s*이상/.test(s)) return { r: 'ok', any: true, label: '신입 가능' };
+    if (/\d+\s*년\s*(?:미만|이하)/.test(s) && !/\d+\s*년\s*이상/.test(s)) return { r: 'need', why: '경력 상한 요건 — 원문 확인' };
+    var ys = [], m;
+    var rx = /(\d+(?:\.\d+)?)\s*년\s*이상/g;
+    while ((m = rx.exec(s))) ys.push(parseFloat(m[1]));
+    var rxm = /(\d+)\s*개월\s*이상/g;
+    while ((m = rxm.exec(s))) ys.push(parseInt(m[1], 10) / 12);
+    if (!ys.length) return { r: 'need', why: '경력 요건 — 원문 확인' };
+    return { r: 'threshold', minY: Math.min.apply(null, ys) };
+  }
+  function pvExpItemResolved(text, profile) {
+    var it = pvExpItem(text);
+    if (it.r !== 'threshold') return it;
+    var have = profile.experience_years;
+    if (have == null || have === '') return { r: 'need', why: '경력 미입력' };
+    var haveN = Number(have) || 0;
+    var mine = (Math.round(it.minY * 10) / 10) + '년 이상';
+    if (haveN >= it.minY) return { r: 'ok', label: it.minY < 1 ? Math.round(it.minY * 12) + '개월 이상 충족' : mine + ' 충족', years: it.minY };
+    if (pvTextTrunc(text)) return { r: 'need', why: '경력 요건 일부만 확인 — 원문 확인' };
+    return { r: 'fail', needY: it.minY, label: it.minY < 1 ? Math.round(it.minY * 12) + '개월 이상' : mine, have: haveN };
+  }
+
+  // ---- 자격증 보유 매칭 ----
+  function pvLicenseHeld(text, licenses) {
+    var nt = licNorm(text);
+    if (!nt) return '';
+    var list = licenses || [];
+    for (var i = 0; i < list.length; i++) {
+      var h = String(list[i] || ''), nh = licNorm(h);
+      if (!nh) continue;
+      if (nt.indexOf(nh) !== -1) return h;
+      // 운전면허: '자동차운전면허 1종보통' ↔ '운전면허 1종 보통'
+      var dm = nh.match(/운전면허?(\d종(?:보통|대형|소형|특수))|(\d종(?:보통|대형|소형|특수))운전면허/);
+      if (dm && /운전\s*면허|면허/.test(nt) && nt.indexOf(dm[1] || dm[2]) !== -1) return h;
+      // 급수: 사회복지사 2급 보유 → '사회복지사 1급 이상'도 충족
+      var gm = nh.match(/^(.+?)(\d)급$/);
+      if (gm) {
+        var gi = nt.indexOf(licNorm(gm[1]));
+        if (gi !== -1) {
+          var after = nt.slice(gi);
+          var rm = after.match(/(\d)급/);
+          if (rm && Number(gm[2]) <= Number(rm[1])) return h;
+        }
+      }
+      // 기술사·기능장·기사·산업기사·기능사 계열: 보유 등급이 요구 등급 이상이면 충족
+      var lv = { '기능사': 1, '산업기사': 2, '기사': 3, '기능장': 4, '기술사': 5 };
+      var hm = nh.match(/^(.+?)(기능사|산업기사|기사|기능장|기술사)$/);
+      if (hm) {
+        var re2 = new RegExp(hm[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(기능사|산업기사|기사|기능장|기술사)');
+        var rq = nt.match(re2);
+        if (rq && lv[hm[2]] >= lv[rq[1]]) return h;
+      }
+    }
+    return '';
+  }
+  function pvLicLabel(text) {
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    var cut = s.split(' 중 ')[0].split(' 또는 ')[0].trim();
+    s = cut || s;
+    return s.length > 24 ? s.slice(0, 23).trim() + '…' : s;
+  }
+  function pvLicItemsResult(items, profile, units) {
+    var anyNeed = null, fail = null, trunc = false;
+    for (var i = 0; i < items.length; i++) {
+      var t = items[i];
+      if (/자격\s*제한\s*(?:이\s*)?없|자격증?\s*무관|면허\s*제한\s*없/.test(t)) return { r: 'ok', any: true, label: '자격 제한 없음' };
+      var hit = pvLicenseHeld(t, profile.licenses);
+      if (hit) return { r: 'ok', matched: hit, label: hit + ' 보유' };
+      if (pvTextTrunc(t)) trunc = true;
+    }
+    if (trunc) return { r: 'need', why: '자격 요건 일부만 확인 — 원문 확인' };
+    if (units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
+    // fallback: 직무별이 아니면 첫 항목 라벨로 미보유 사유
+    return { r: 'fail', label: pvLicLabel(items[0]) };
+  }
+
+  // ---- 지역 ----
+  function pvRegionCheck(text, profile) {
+    if (profile.region_flexible) return { r: 'ok', label: '지역 무관' };
+    var s = String(text || '');
+    if (/재택|원격/.test(s)) return { r: 'ok', label: '재택 근무' };
+    if (/전\s*지역|전국|16개\s*시/.test(s) && !/최초\s*근무지/.test(s)) return { r: 'ok', label: '전국' };
+    var provs = pvProvsIn(s);
+    if (!provs.length) return { r: 'need', why: '근무지 확인 필요' };
+    var my = profile.region;
+    if (!my) return { r: 'need', why: '지역 미입력' };
+    if (provs.indexOf(my) !== -1) return { r: 'ok', label: provs.join('·') };
+    if (pvTextTrunc(s)) return { r: 'need', why: '근무지 확인 필요' };
+    return { r: 'fail', label: '지역 불일치 — ' + provs.join('·') + ' 근무' };
+  }
+
+  function pvMineText(key, profile) {
+    if (key === '학력') return profile.education || '미입력';
+    if (key === '경력') return (profile.experience_years == null || profile.experience_years === '') ? '미입력' : (profile.experience_years + '년');
+    if (key === '필수 자격증') return (profile.licenses || []).join(', ') || '보유 없음';
+    if (key === '지역') return profile.region_flexible ? '지역 무관' : (profile.region || '미입력');
+    if (key === '성별') return profile.gender || '미입력';
+    if (key === '연령') return profile.age == null ? '미입력' : (profile.age + '세');
+    return '';
+  }
+
+  function pvChecks(req, profile) {
+    // req = { edu:[tier,text], exp:[…], lic:[…], reg:[…], units } · profile = 내 조건
+    var checks = [];
+    function add(key, fld, res) {
+      checks.push({ key: key, tier: fld[0], text: fld[1], r: res.r, label: res.label || '', why: res.why || '', match: res.matched || '', perUnit: !!res.perUnit, minY: res.minY, needY: res.needY, needRank: res.needRank });
+    }
+    // 학력
+    (function () {
+      var f = req.edu || [TIER_DIRECT, ''];
+      if (f[0] === TIER_NORESTRICT) return add('학력', f, { r: 'na', label: '서류 내 제한문구 없음' });
+      if (f[0] === TIER_DIRECT || !f[1]) return add('학력', f, { r: 'need', why: '학력 원문 확인 필요' });
+      var items = pvSplit(f[1]), oks = 0, fails = [], needs = [];
+      for (var i = 0; i < items.length; i++) { var r = pvEduItem(items[i], profile); if (r.r === 'ok') oks++; else if (r.r === 'fail') fails.push(r); else needs.push(r); }
+      if (fails.length && oks === 0) add('학력', f, { r: 'fail', needRank: fails[0].needRank, label: fails[0].needRank ? ({ 3: '고졸', 4: '전문대졸', 5: '학사', 6: '석사', 7: '박사' })[fails[0].needRank] + ' 이상' : fails[0].label });
+      else if (fails.length && oks > 0) add('학력', f, { r: 'need', why: '직무별 학력 요건 상이 — 직무 선택 후 대조' });
+      else if (needs.length) add('학력', f, { r: 'need', why: needs[0].why || '학력 요건 — 원문 확인' });
+      else add('학력', f, { r: 'ok', label: oks ? (function () { var it = pvSplit(f[1])[0]; return ''; })() : '' });
+      var last = checks[checks.length - 1];
+      if (last.key === '학력' && last.r === 'ok') {
+        var its = pvSplit(f[1]);
+        var labs = its.map(function (x) { var q = pvEduItem(x, profile); return q.label || '충족'; });
+        last.label = (labs.indexOf('무관') !== -1 ? '무관' : (labs[0] || '충족'));
+      }
+    })();
+    // 경력
+    (function () {
+      var f = req.exp || [TIER_DIRECT, ''];
+      if (f[0] === TIER_NORESTRICT) return add('경력', f, { r: 'na', label: '서류 내 제한문구 없음' });
+      if (f[0] === TIER_DIRECT || !f[1]) return add('경력', f, { r: 'need', why: '경력 원문 확인 필요' });
+      var items = pvSplit(f[1]), oks = 0, fails = [], needs = [];
+      for (var i = 0; i < items.length; i++) { var r = pvExpItemResolved(items[i], profile); if (r.r === 'ok') oks++; else if (r.r === 'fail') fails.push(r); else needs.push(r); }
+      if (fails.length && oks === 0) add('경력', f, { r: 'fail', needY: fails[0].needY, label: fails[0].label + ' 필요' });
+      else if (fails.length && oks > 0) add('경력', f, { r: 'need', why: '직무별 경력 요건 상이 — 직무 선택 후 대조' });
+      else if (needs.length) add('경력', f, { r: 'need', why: needs[0].why || '경력 요건 — 원문 확인' });
+      else add('경력', f, { r: 'ok', label: '경력 충족' });
+      var last = checks[checks.length - 1];
+      if (last.key === '경력' && last.r === 'ok') {
+        var its = pvSplit(f[1]);
+        for (var k = 0; k < its.length; k++) { var q = pvExpItemResolved(its[k], profile); if (q.r === 'ok') { last.label = q.label; last.minY = q.years; break; } }
+      }
+    })();
+    // 필수 자격증
+    (function () {
+      var f = req.lic || [TIER_DIRECT, ''];
+      if (f[0] === TIER_NORESTRICT) return add('필수 자격증', f, { r: 'na', label: '서류 내 제한문구 없음' });
+      if (f[0] === TIER_DIRECT || !f[1]) return add('필수 자격증', f, { r: 'need', why: '자격 요건 원문 확인 필요' });
+      var items = pvSplit(f[1]);
+      var res = pvLicItemsResult(items, profile, req.units || 0);
+      add('필수 자격증', f, res);
+    })();
+    // 지역
+    (function () {
+      var f = req.reg || [TIER_DIRECT, ''];
+      if (f[0] === TIER_DIRECT || !f[1]) return add('지역', f, { r: 'need', why: '근무지 원문 확인 필요' });
+      var res = pvRegionCheck(f[1], profile);
+      add('지역', f, res);
+    })();
+    return checks;
+  }
+
+  function pvVerdict(req, profile) {
+    // 반환: { status:'avail'|'check'|'fail', label, reason, core, checks, minis, lim }
+    if (!profile) return null;
+    var checks = pvChecks(req, profile);
+    var fails = [], needs = [], oks = [], nas = [];
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i];
+      if (c.r === 'fail') fails.push(c); else if (c.r === 'need') needs.push(c); else if (c.r === 'ok') oks.push(c); else nas.push(c);
+    }
+    var status = fails.length ? PV_FAIL : (needs.length ? PV_CHECK : PV_AVAIL);
+    var reasons = [], cores = [];
+    if (status === PV_FAIL) {
+      for (i = 0; i < fails.length; i++) {
+        var fc = fails[i];
+        if (fc.key === '학력') cores.push('학력 미달 — ' + (fc.label || '학력') + ' 필요');
+        else if (fc.key === '경력') cores.push('경력 부족 — ' + (fc.label || '경력 필요'));
+        else if (fc.key === '필수 자격증') cores.push('자격증 미보유 — ' + (fc.label || '필수 자격증'));
+        else if (fc.key === '지역') cores.push(fc.label || '지역 불일치');
+        else cores.push(fc.label || fc.key + ' 미달');
+      }
+      cores = cores.slice(0, 2);
+    } else if (status === PV_CHECK) {
+      for (i = 0; i < needs.length; i++) {
+        var nc = needs[i];
+        if (nc.key === '필수 자격증' && nc.perUnit) cores.push(nc.why);
+        else if (nc.key === '필수 자격증') cores.push('자격 요건 원문 확인 필요');
+        else if (nc.key === '학력') cores.push(/직무별/.test(nc.why) ? nc.why : '학력 확인 필요 — ' + (nc.why || '원문 확인'));
+        else if (nc.key === '경력') cores.push(/직무별/.test(nc.why) ? nc.why : '경력 확인 필요 — ' + (nc.why || '원문 확인'));
+        else if (nc.key === '지역') cores.push('근무지 확인 필요');
+        else cores.push(nc.key + ' 확인 필요');
+      }
+      cores = cores.slice(0, 2);
+    } else {
+      // 지원 가능 — 충족 근거 한 줄(학력·경력·자격만, 지역은 생략)
+      var anyParts = [], allAny = true;
+      for (i = 0; i < oks.length; i++) {
+        var oc = oks[i];
+        if (oc.key === '지역') continue;
+        var nm = oc.key === '필수 자격증' ? '자격' : oc.key;
+        if (oc.label === '무관' || oc.label === '자격 제한 없음') { anyParts.push(nm); }
+        else if (oc.key === '필수 자격증') { anyParts.push('자격 충족'); allAny = false; }
+        else if (oc.key === '경력' && oc.minY != null) { anyParts.push('경력 ' + (Math.round(oc.minY * 10) / 10) + '년 충족'); allAny = false; }
+        else { anyParts.push(nm + ' 충족'); allAny = false; }
+      }
+      if (allAny && anyParts.length) cores.push('확인된 요건 모두 충족 — ' + anyParts.join('·') + ' 무관');
+      else if (anyParts.length) cores.push('확인된 요건 모두 충족 — ' + anyParts.join(' · '));
+      else cores.push('확인된 요건 모두 충족');
+    }
+    // 카드 미니 체크(확인된 것만 — 제한 미기재는 표시하지 않음)
+    var minis = [];
+    for (i = 0; i < checks.length; i++) {
+      c = checks[i];
+      if (c.key !== '학력' && c.key !== '경력' && c.key !== '필수 자격증') continue;
+      var nm2 = c.key === '필수 자격증' ? '자격' : c.key;
+      if (c.r === 'ok') minis.push({ cls: 'ok', text: nm2 + ' ✓' });
+      else if (c.r === 'fail') minis.push({ cls: 'no', text: nm2 + ' ✗' });
+      else if (c.r === 'need') minis.push({ cls: 'na', text: c.perUnit ? nm2 + ' 직무별' : nm2 + ' 확인' });
+    }
+    var okN = oks.length, failN = fails.length, needN = needs.filter(function (x) { return x.tier !== TIER_NORESTRICT; }).length;
+    // v8.7.4: 품질 컷(5/9) 미만 부분 추출 공고는 확인된 요건이 적으므로 '지원 가능'으로 단정하지 않고 확인 필요로 낮춘다(추정 금지).
+    if (status === PV_AVAIL && typeof req.ok === 'number' && req.ok < QUALITY_CUT_MIN) {
+      status = PV_CHECK;
+      cores = ['확인된 항목 ' + req.ok + '/9뿐 — 원문에서 더 확인 필요'];
+      okN = 0;
+    }
+    return { status: status, label: PV_LABEL[status], reason: cores.join(' · '), core: cores.join(' · '), checks: checks, minis: minis, okN: okN, failN: failN, needN: needN };
+  }
+
+  function pvDigestReq(d) {
+    if (!d) return null;
+    return { need: d[PV_DI.NEED], ok: d[PV_DI.OK], ev: d[PV_DI.EV], lim: d[PV_DI.LIM], units: d[PV_DI.UNITS] || 0,
+      edu: [d[PV_DI.EDU_T], d[PV_DI.EDU_X] || ''], exp: [d[PV_DI.EXP_T], d[PV_DI.EXP_X] || ''],
+      lic: [d[PV_DI.LIC_T], d[PV_DI.LIC_X] || ''], reg: [d[PV_DI.REG_T], d[PV_DI.REG_X] || ''] };
+  }
+  function pvRecordReq(rec) {
+    if (!rec) return null;
+    var fields = parsedFields(rec), by = {}, ok = 0, ev = 0, need = 0;
+    for (var i = 0; i < fields.length; i++) {
+      by[fields[i].name] = fields[i];
+      if (fields[i].status === PARSED_STATUS.OK) { ok++; ev += fields[i].items.length; } else need++;
+    }
+    function ft(name) {
+      var f = by[name] || {};
+      var t = f.status === PARSED_STATUS.OK ? f.items.map(function (x) { return String(x.value || ''); }).join(PV_SEP) : '';
+      return [parsedFieldTier(rec, name), t];
+    }
+    var lim = 0;
+    for (var r = 0; r < PV_RESTRICT.length; r++) if (parsedFieldTier(rec, PV_RESTRICT[r]) === TIER_NORESTRICT) lim++;
+    var mf = by['모집분야'] || {};
+    var units = (mf.status === PARSED_STATUS.OK && mf.items) ? mf.items.length : 0;
+    return { need: need, ok: ok, ev: ev, lim: lim, units: units, edu: ft('학력'), exp: ft('경력'), lic: ft('필수 자격증'), reg: ft('지역') };
+  }
+  function pvFactLine(req) {
+    // 내 조건 미입력(또는 대조 전) 카드의 사실 요약 한 줄 — 확인된 값과 3단계 상태만으로 만든다.
+    if (!req) return '';
+    var parts = [];
+    function shortEdu(t) {
+      if (/학력\s*무관|학력\s*제한\s*(?:이\s*)?없|학력\s*불문|학력무관|학력·경력무관|학력\s*[·ㆍ,]?\s*경력\s*무관/.test(t)) return '학력무관';
+      var m = t.match(/(박사|석사|학사|전문대|고졸|고등학교)/);
+      return m ? '학력 ' + m[1] + ' 이상' : '학력 ' + String(t).slice(0, 12);
+    }
+    function shortExp(t) {
+      if (/경력\s*무관|경력무관|경력\s*제한\s*(?:이\s*)?없|경력\s*불문/.test(t)) return '경력무관';
+      var m = t.match(/(\d+(?:\.\d+)?)\s*년\s*이상/);
+      if (m) return '경력 ' + m[1] + '년 이상';
+      var mm = t.match(/(\d+)\s*개월\s*이상/);
+      if (mm) return '경력 ' + mm[1] + '개월 이상';
+      return '경력 ' + String(t).slice(0, 12);
+    }
+    function shortLic(t) {
+      var m = t.match(/(기술사|기능장|기사|산업기사|기능사)\s*이상/);
+      if (m) return '자격 ' + m[1] + ' 이상';
+      return '자격 ' + pvLicLabel(t).slice(0, 14);
+    }
+    if (req.edu[0] === TIER_STATED && req.edu[1]) parts.push(shortEdu(req.edu[1]));
+    else if (req.edu[0] === TIER_NORESTRICT) parts.push('학력 제한문구 없음');
+    if (req.exp[0] === TIER_STATED && req.exp[1]) parts.push(shortExp(req.exp[1]));
+    else if (req.exp[0] === TIER_NORESTRICT) parts.push('경력 제한문구 없음');
+    if (req.lic[0] === TIER_STATED && req.lic[1]) parts.push(shortLic(req.lic[1]));
+    else if (req.lic[0] === TIER_NORESTRICT) parts.push('자격 제한문구 없음');
+    return parts.join(' · ');
+  }
+
   function parsedFields(rec) {
     // 레코드의 fields 를 9필드 고정 순서로 정리(없는 필드는 원문 확인 필요로 방어)
     var f = (rec && rec.fields) || {}, out = [];
@@ -1014,7 +1447,14 @@
     PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
     PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
     parsedChunkFileName: parsedChunkFileName, parsedIndexMap: parsedIndexMap,
-    decodeParsedRecord: decodeParsedRecord, decodeParsedChunk: decodeParsedChunk
+    decodeParsedRecord: decodeParsedRecord, decodeParsedChunk: decodeParsedChunk,
+    QUALITY_CUT_MIN: QUALITY_CUT_MIN, TIER_STATED: TIER_STATED, TIER_NORESTRICT: TIER_NORESTRICT, TIER_DIRECT: TIER_DIRECT,
+    PV_AVAIL: PV_AVAIL, PV_CHECK: PV_CHECK, PV_FAIL: PV_FAIL, PV_LABEL: PV_LABEL, PV_DI: PV_DI,
+    parsedRecordUnclean: parsedRecordUnclean, parsedFieldTier: parsedFieldTier, parsedFieldNote: parsedFieldNote,
+    parsedConfirmedCount: parsedConfirmedCount, parsedQualityPass: parsedQualityPass,
+    pvDigestReq: pvDigestReq, pvRecordReq: pvRecordReq, pvVerdict: pvVerdict, pvFactLine: pvFactLine,
+    pvEduItem: pvEduItem, pvExpItemResolved: pvExpItemResolved, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
+    pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -1179,6 +1619,15 @@
       major: p.major || ''
     };
   }
+  // v8.7.4 — 첫 접속 '빈 상태' 내 조건: 예시 값 자동 채움 금지(내 정보 오인 방지).
+  function emptyProfile() {
+    return {
+      presetId: 'none', age: null, gender: null, education: '', region: '', region_flexible: false,
+      employment_allowed: [], licenses: [], experience_years: null,
+      disability: '없음', veteran: '없음', major: ''
+    };
+  }
+  function isExamplePresetId(id) { return id === SPECIAL_PRESET_ID || /^P[1-5]$/.test(String(id || '')); }
   function presetById(id) {
     for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].id === id) return PRESETS[i];
     for (var j = 0; j < PRESETS.length; j++) if (PRESETS[j].id === 'P4') return PRESETS[j];
@@ -1187,18 +1636,18 @@
   var SPECIAL_PRESET_ID = 'S1';
   function presetTitle(pr) { return pr.label || (pr.id + ' 예시'); }
   function sanitizeProfile(p) {
-    var base = profileFromPreset(presetById('P4'));
-    if (!p || typeof p !== 'object') return base;
+    // v8.7.4 — 빈 칸을 예시(P4) 값으로 채우지 않는다(빈 상태 시작 · 입력한 값만 저장).
+    if (!p || typeof p !== 'object') return emptyProfile();
     var out = {
       presetId: typeof p.presetId === 'string' ? p.presetId : 'custom',
-      age: (p.age === null || p.age === undefined || p.age === '') ? null : clampInt(p.age, 15, 80, base.age),
-      gender: (p.gender === '여성' || p.gender === '남성') ? p.gender : base.gender,
-      education: EDUS.indexOf(p.education) !== -1 ? p.education : base.education,
-      region: REGION_OPTIONS.indexOf(p.region) !== -1 ? p.region : base.region,
+      age: (p.age === null || p.age === undefined || p.age === '') ? null : clampInt(p.age, 15, 80, null),
+      gender: (p.gender === '여성' || p.gender === '남성') ? p.gender : null,
+      education: EDUS.indexOf(p.education) !== -1 ? p.education : '',
+      region: REGION_OPTIONS.indexOf(p.region) !== -1 ? p.region : '',
       region_flexible: !!p.region_flexible,
-      employment_allowed: Array.isArray(p.employment_allowed) ? p.employment_allowed.filter(function (x) { return EMP_FAMILIES.indexOf(x) !== -1; }) : base.employment_allowed,
-      licenses: Array.isArray(p.licenses) ? p.licenses.filter(function (x) { return typeof x === 'string' && x; }) : base.licenses,
-      experience_years: clampInt(p.experience_years, 0, 60, base.experience_years),
+      employment_allowed: Array.isArray(p.employment_allowed) ? p.employment_allowed.filter(function (x) { return EMP_FAMILIES.indexOf(x) !== -1; }) : [],
+      licenses: Array.isArray(p.licenses) ? p.licenses.filter(function (x) { return typeof x === 'string' && x; }) : [],
+      experience_years: (p.experience_years === null || p.experience_years === undefined || p.experience_years === '') ? null : clampInt(p.experience_years, 0, 60, null),
       disability: p.disability === '있음' ? '있음' : '없음',
       veteran: p.veteran === '취업지원대상자' ? '취업지원대상자' : '없음',
       major: typeof p.major === 'string' ? p.major : ''
@@ -1217,7 +1666,7 @@
     if (raw) {
       try { return { profile: sanitizeProfile(JSON.parse(raw)), isSet: true }; } catch (e) { /* fallthrough */ }
     }
-    return { profile: profileFromPreset(presetById('P4')), isSet: false };
+    return { profile: emptyProfile(), isSet: false };
   }
   function loadSettings() {
     // v8.2: 제외 단위 표시는 '전문면허직 포함' 토글(LS.PRO_LICENSE · 기본 OFF) 하나로 통합했다.
@@ -1255,7 +1704,9 @@
     plannerTab: 'mine',           // (v8.7.3 단일 플래너 — 호환용 값만 유지)
     // v8.7.3 — 홈: 기본은 3줄 스캔 실시간 목록 · '원문 판정 43공고' 보기는 계층화된 별도 보기(homeLegacy)
     homeLegacy: (typeof location !== 'undefined' && /[?&]view=judged/.test(location.search || '')),
-    homeScan: 'all',              // 'all' 전체 | 'parsed' 원문 판독 | 'due' 마감 임박(D-3 이내)
+    homeScan: 'all',              // (v8.7.3 호환 값 · v8.7.4 홈은 품질 컷 통과 공고만 — 상단 탭 없음)
+    homeSort: 'deadline',         // v8.7.4 홈 정렬 칩: 'deadline' 마감임박순 | 'latest' 최신순
+    homePartial: false,           // v8.7.4 '부분 추출 N건' 보기(기본 목록 제외된 4/9 이하)
     scanFilterOpen: false,        // 출처·지역·마감 필터 접힘 패널
     tipOpen: null,                // 내 조건 ? 말풍선 열림('lic' | 'preset' | null)
     liveLikes: loadLiveLikes(),   // v8.7.3 실시간 공고 ☆ 관심
@@ -1312,7 +1763,7 @@
   function clearProfile() {
     lsRemove(LS.PROFILE);
     state.profileSet = false;
-    state.profile = profileFromPreset(presetById('P4'));
+    state.profile = emptyProfile();
     state.filter = 'all';
     state.sortMode = null;
     state.calSelected = null;
@@ -1325,13 +1776,13 @@
   function profileSummary(p) {
     var emp = (p.employment_allowed || []).join('/') || '없음';
     var lic = (p.licenses || []).join(', ') || '없음';
-    var reg = p.region_flexible ? '지역 무관' : p.region;
-    return ageLabel(p) + ' ' + p.gender + ' · ' + p.education + ' · ' + reg + ' · 경력 ' + (p.experience_years || 0) + '년 · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
+    var reg = p.region_flexible ? '지역 무관' : (p.region || '지역 미입력');
+    return ageLabel(p) + ' ' + (p.gender || '성별 미입력') + ' · ' + (p.education || '학력 미입력') + ' · ' + reg + ' · 경력 ' + (p.experience_years == null ? '미입력' : p.experience_years + '년') + ' · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
       + (p.disability === '있음' ? ' · 장애 있음' : '') + (p.veteran === '취업지원대상자' ? ' · 취업지원대상자' : '');
   }
   function profileSummaryShort(p) {
-    var reg = p.region_flexible ? '지역 무관' : p.region;
-    return ageLabel(p) + ' ' + p.gender + ' · ' + reg + ' · ' + ((p.employment_allowed || []).join('/') || '고용형태 없음');
+    var reg = p.region_flexible ? '지역 무관' : (p.region || '지역 미입력');
+    return ageLabel(p) + ' ' + (p.gender || '성별 미입력') + ' · ' + reg + ' · ' + ((p.employment_allowed || []).join('/') || '고용형태 없음');
   }
 
   // ---------- 표시/필터 ----------
@@ -1657,10 +2108,10 @@
   function liveBannerText(shortMode) {
     // 토글 OFF: license_fact(611)는 숫자·문구까지 노출하지 않는다.
     if (state.showLicenseFact) {
-      return '실시간 공식 <b>' + fmtNum(LIVE_N.total) + '건</b> · 일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' · ' + esc(LIVE_N.snapshot);
+      return '매일 아침 수집 <b>' + fmtNum(LIVE_N.total) + '건</b> · 일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' · ' + esc(LIVE_N.snapshot);
     }
-    if (shortMode) return '실시간 공식 <b>' + fmtNum(LIVE_N.general) + '건</b> · 12-28 06:09';
-    return '실시간 공식 공고 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
+    if (shortMode) return '매일 아침 수집 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
+    return '매일 아침 수집 공고 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
   }
   function renderLiveBanner(shortMode) {
     return '<div class="live-banner' + (state.showLicenseFact ? ' on' : '') + (shortMode ? ' inline' : '') + '" id="liveBanner">' + liveBannerText(shortMode) + '</div>';
@@ -1730,6 +2181,7 @@
     return h.join('');
   }
   function liveListWrapHtml(track) {
+    if (track !== 'license') return homeListWrapHtml();
     var st = liveTrackState(track);
     var isLic = track === 'license';
     var idp = isLic ? 'L' : 'G';
@@ -1779,7 +2231,7 @@
     var regCount = liveCountBy(pool, function (j) { return j.reg; });
     var h = [];
     h.push('<div class="live-filters" id="liveFilters' + idp + '">');
-    h.push('<div class="lf-top"><input class="lf-q" id="live' + idp + 'Q" type="search" autocomplete="off" placeholder="공고명·기관 검색" value="' + esc(st.q) + '" data-live-input="' + track + '" aria-label="실시간 공고 검색"></div>');
+    h.push('<div class="lf-top"><input class="lf-q" id="live' + idp + 'Q" type="search" autocomplete="off" placeholder="공고명·기관 검색" value="' + esc(st.q) + '" data-live-input="' + track + '" aria-label="공고 검색"></div>');
     h.push('<div class="lf-grid">');
     h.push('<label class="lf-sel"><span>출처</span><select data-live="' + track + '-src" aria-label="출처 필터">'
       + '<option value="all"' + (st.src === 'all' ? ' selected' : '') + '>전체 출처 (' + pool.length + ')</option>'
@@ -1822,35 +2274,255 @@
     h.push('</div>');
     return h.join('');
   }
+  // =====================================================================
+  // v8.7.4 홈 — 원문 판정 시그니처 카드 (품질 컷 5/9↑ 89건 · 판정 정렬 · 조건 미달 숨김)
+  // =====================================================================
+  var _pvCache = { sig: null, map: {} };
+  function pvProfileSig() {
+    var p = state.profile || {};
+    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, p.region_flexible, p.experience_years, p.licenses, p.major]);
+  }
+  function liveVerdictOf(id) {
+    if (!state.profileSet) return null;
+    var sig = pvProfileSig();
+    if (_pvCache.sig !== sig) { _pvCache.sig = sig; _pvCache.map = {}; }
+    if (Object.prototype.hasOwnProperty.call(_pvCache.map, id)) return _pvCache.map[id];
+    var d = LIVE_PARSED_DIGEST[id];
+    if (!d) return null;
+    var v = pvVerdict(pvDigestReq(d), state.profile);
+    _pvCache.map[id] = v;
+    return v;
+  }
+  function homeQualityPool() {
+    // 기본 홈 노출 = 판독 완료 + 품질 컷(확인됨 5/9 이상 · 실측 89/96)
+    var out = [];
+    for (var i = 0; i < LIVE_GENERAL.length; i++) {
+      var j = LIVE_GENERAL[i], d = LIVE_PARSED_DIGEST[j.id];
+      if (!d) continue;
+      if ((d[PV_DI.OK] | 0) >= QUALITY_CUT_MIN) out.push(j);
+    }
+    return out;
+  }
+  function homePartialPool() {
+    // 부분 추출(확인됨 4/9 이하 · 실측 7/96) — 기본 목록 제외 · '부분 추출 N건' 보기에서만
+    var out = [];
+    for (var i = 0; i < LIVE_GENERAL.length; i++) {
+      var j = LIVE_GENERAL[i], d = LIVE_PARSED_DIGEST[j.id];
+      if (!d) continue;
+      if ((d[PV_DI.OK] | 0) < QUALITY_CUT_MIN) out.push(j);
+    }
+    return out;
+  }
+  function homeCondLabel() {
+    if (!state.profileSet) return '';
+    return isExamplePresetId(state.profile.presetId) ? ('예시 조건 ' + state.profile.presetId + '로 대조') : '내 조건으로 대조';
+  }
+  function homeCompareLatest(a, b) {
+    var sa = String(a.posted || ''), sb = String(b.posted || '');
+    if (sa !== sb) return sa > sb ? -1 : 1;
+    var da = String(a.deadline || ''), db = String(b.deadline || '');
+    if (da !== db) return da < db ? -1 : 1;
+    return liveCompare(a, b);
+  }
+  function homeFilteredJobs(includeFailed) {
+    var st = state.liveG, today = todayStr();
+    var pool = state.homePartial ? homePartialPool() : homeQualityPool();
+    var q = licNorm(st.q || '');
+    var list = [];
+    for (var i = 0; i < pool.length; i++) {
+      var j = pool[i];
+      if (st.src !== 'all' && j.src !== st.src) continue;
+      if (st.reg !== 'all' && j.reg !== st.reg) continue;
+      if (q && licNorm([j.title, j.org, j.cat, j.job].join(' ')).indexOf(q) === -1) continue;
+      if (st.dday !== 'all') {
+        var dd = liveDday(j, today);
+        if (dd.rolling || dd.days == null || dd.days < 0) continue;
+        if (st.dday === 'today') { if (dd.days !== 0) continue; }
+        else { var n = Number(st.dday); if (!isFinite(n) || dd.days > n) continue; }
+      }
+      list.push(j);
+    }
+    // 정렬 칩: 마감임박순(기본 · 마감 지난 공고는 뒤로) / 최신순(등록일 최신)
+    list.sort(state.homeSort === 'latest' ? homeCompareLatest : function (a, b) {
+      var pa = (!liveIsRolling(a) && liveDday(a, today).past) ? 1 : 0;
+      var pb = (!liveIsRolling(b) && liveDday(b, today).past) ? 1 : 0;
+      if (pa !== pb) return pa - pb;
+      return liveCompare(a, b);
+    });
+    if (!state.homePartial && state.profileSet) {
+      // 판정 노출 순서: 지원 가능 → 확인 필요 → 조건 미달은 기본 목록에서 완전 숨김
+      var rank = { avail: 0, check: 1, fail: 2 };
+      var tagged = list.map(function (j, idx) { return { j: j, idx: idx, v: liveVerdictOf(j.id) }; });
+      tagged = tagged.filter(function (x) { return x.v && (includeFailed || x.v.status !== PV_FAIL); });
+      tagged.sort(function (a, b) { return (rank[a.v.status] - rank[b.v.status]) || (a.idx - b.idx); });
+      list = tagged.map(function (x) { return x.j; });
+    }
+    return list;
+  }
+  var TILE_TONE = { '시설': 't-facility', '복지': 't-welfare', '연구': 't-research', '기술': 't-tech', '행정': 't-admin', '교육': 't-edu', '의료': 't-care', '문화': 't-culture', '금융': 't-fin', '운전': 't-tech', '급식': 't-welfare', '일반': 't-admin' };
+  function homeBadgeHtml(v) {
+    if (!v) return '<span class="vd plain">원문 판독</span>';
+    if (v.status === PV_AVAIL) return '<span class="vd ok">✓ 지원 가능</span>';
+    if (v.status === PV_CHECK) return '<span class="vd chk">? 확인 필요</span>';
+    return '<span class="vd no">✗ 조건 미달</span>';
+  }
+  function homeDdayLine(j, d, today) {
+    var dd = liveDday(j, today);
+    if (dd.rolling) return '<span class="dl">상시 모집</span>';
+    var tm = d && d[PV_DI.TIME] ? ' ' + esc(d[PV_DI.TIME]) : '';
+    var cls = 'dl' + (dd.tone === 'today' ? ' due' : dd.tone === 'soon' ? ' soon' : '');
+    return '<span class="' + cls + '"><b>' + esc(dd.label) + '</b> · ' + esc(shortDateKo(j.deadline)) + tm + '</span>';
+  }
+  function homeStarHtml(j) {
+    var on = isLiveLiked(j.id);
+    return '<button type="button" class="star' + (on ? ' on' : '') + '" data-action="live-star" data-lid="' + esc(j.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + (on ? '관심 해제' : '관심 공고로 저장') + '">' + (on ? '★' : '☆') + '</button>';
+  }
+  function homeCardHtml(j, today) {
+    var d = LIVE_PARSED_DIGEST[j.id] || [];
+    var req = pvDigestReq(d);
+    var v = state.profileSet ? liveVerdictOf(j.id) : null;
+    var tile = d[PV_DI.TILE] || '일반';
+    var core = v ? v.core : pvFactLine(req);
+    var coreCls = v ? (v.status === PV_AVAIL ? 'ok' : v.status === PV_FAIL ? 'no' : 'chk') : '';
+    var h = [];
+    h.push('<article class="lcard v874" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="general" data-vs="' + esc(v ? v.status : '') + '" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
+    h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
+    h.push('<div class="cbody">');
+    h.push('<div class="crow1">' + homeBadgeHtml(v) + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
+    h.push('<div class="org">' + esc(j.org || '기관 미상') + '</div>');
+    h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    if (core) h.push('<div class="core' + (coreCls ? ' ' + coreCls : '') + '">' + esc(core) + '</div>');
+    h.push('<div class="facts">'
+      + '<div class="fact"><span class="fk">채용</span><span class="fv">' + esc(d[PV_DI.COUNT] || '—') + '</span></div>'
+      + '<div class="fact"><span class="fk">급여</span><span class="fv">' + esc(d[PV_DI.PAYCARD] || '—') + '</span></div>'
+      + '<div class="fact"><span class="fk">지역</span><span class="fv">' + esc(d[PV_DI.REG_SHORT] || (j.reg || '—')) + '</span></div>'
+      + '<div class="fact"><span class="fk">근무</span><span class="fv">' + esc(d[PV_DI.HOURS] || '—') + '</span></div>'
+      + '</div>');
+    if (v && v.minis && v.minis.length) {
+      h.push('<div class="minis">' + v.minis.map(function (m) { return '<span class="mini ' + m.cls + '">' + esc(m.text) + '</span>'; }).join('') + '</div>');
+    }
+    var lim = d[PV_DI.LIM] | 0, ev = d[PV_DI.EV] | 0;
+    h.push('<div class="cfoot"><span>' + (lim > 0 ? '제한문구 없음 ' + lim + '건' : '') + '</span>'
+      + '<span class="link">' + (ev > 0 ? '원문 근거 ' + ev + '개 ›' : '공고 상세 ›') + '</span></div>');
+    h.push('</div></article>');
+    return h.join('');
+  }
+  function homePartialCardHtml(j, today) {
+    var d = LIVE_PARSED_DIGEST[j.id] || [];
+    var ok = d[PV_DI.OK] | 0;
+    var dd = liveDday(j, today);
+    var core = '확인된 항목 ' + ok + '/9 — 원문에서 직접 확인';
+    var tile = d[PV_DI.TILE] || '일반';
+    var h = [];
+    h.push('<article class="lcard v874 partial" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-track="general" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
+    h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
+    h.push('<div class="cbody">');
+    h.push('<div class="crow1"><span class="vd pm">부분 추출 ' + ok + '/9</span>' + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
+    h.push('<div class="org">' + esc(j.org || '기관 미상') + '</div>');
+    h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    h.push('<div class="core">' + esc(core) + '</div>');
+    var hasDt = !dd.rolling;
+    h.push('<div class="facts two">'
+      + '<div class="fact"><span class="fk">모집분야</span><span class="fv">' + esc(d[PV_DI.TILE] || '—') + '</span></div>'
+      + '<div class="fact"><span class="fk">마감</span><span class="fv">' + (hasDt ? esc(shortDateKo(j.deadline)) + (d[PV_DI.TIME] ? ' ' + esc(d[PV_DI.TIME]) : '') : '상시') + '</span></div>'
+      + '</div>');
+    h.push('<div class="cfoot"><span>기본 목록 제외 · 원문에서 확인</span><span class="link">원문 ›</span></div>');
+    h.push('</div></article>');
+    return h.join('');
+  }
+  function homeListWrapHtml() {
+    var st = state.liveG;
+    var filtered = homeFilteredJobs();
+    var total = filtered.length;
+    var shown = filtered.slice(0, st.limit);
+    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
+    var partialN = homePartialPool().length;
+    var qualityN = homeQualityPool().length;
+    var today = todayStr();
+    var h = [];
+    var cntTxt;
+    if (state.homePartial) {
+      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건 · 부분 추출(4/9↓) · 기본 목록 제외';
+    } else {
+      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건 · 품질 컷(5/9↑)';
+      if (st.q) cntTxt += ' · 검색어 “' + esc(st.q) + '”';
+      if (shown.length < total) cntTxt += ' · ' + fmtNum(shown.length) + '건 표시';
+    }
+    var right = '';
+    if (!state.homePartial) {
+      right += '<span class="cond-chip' + (state.profileSet ? ' on' : '') + '">' + (state.profileSet ? esc(homeCondLabel()) : '내 조건 입력 전') + '</span>';
+      if (partialN > 0 && !hasFilter) right += '<button type="button" class="link-btn partial-link" data-action="home-partial">부분 추출 ' + partialN + '건 ›</button>';
+    }
+    h.push('<div class="live-meta scan-meta"><span class="meta-l">' + cntTxt + '</span><span class="meta-r">' + right
+      + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</span></div>');
+    if (!state.homePartial && state.profileSet) {
+      var nA = 0, nC = 0, nF = 0;
+      var fullList = homeFilteredJobs.call(null, true);
+      for (var fi2 = 0; fi2 < fullList.length; fi2++) { var vf = liveVerdictOf(fullList[fi2].id); if (vf && vf.status === PV_AVAIL) nA++; else if (vf && vf.status === PV_CHECK) nC++; else if (vf && vf.status === PV_FAIL) nF++; }
+      h.push('<div class="scan-counts" id="homeVerdictCounts">지원 가능 <b>' + nA + '</b> · 확인 필요 <b>' + nC + '</b>' + (nF > 0 ? ' · 조건 미달 ' + nF + '건은 기본 목록에서 숨김' : '') + '</div>');
+    }
+    if (!shown.length) {
+      var emptyMsg;
+      if (state.profileSet && !state.homePartial) emptyMsg = '조건을 넓히거나 내 조건을 바꿔 보세요. 조건 미달 공고는 기본 목록에서 숨겨요.';
+      else if (hasFilter) emptyMsg = '검색어·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.';
+      else emptyMsg = '표시할 공고가 없어요.';
+      h.push('<div class="live-empty"><b>조건에 맞는 공고가 없어요</b><span>' + emptyMsg + '</span>'
+        + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</div>');
+    } else {
+      h.push('<div class="live-cards v874-cards" id="liveGCards">');
+      for (var k = 0; k < shown.length; k++) h.push(state.homePartial ? homePartialCardHtml(shown[k], today) : homeCardHtml(shown[k], today));
+      h.push('</div>');
+    }
+    if (total > shown.length) {
+      var remain = Math.min(LIVE_PAGE_SIZE, total - shown.length);
+      h.push('<button type="button" class="live-more" data-action="live-more" data-track="general">더 보기 <span class="lm-n">' + fmtNum(shown.length) + ' / ' + fmtNum(total) + '</span> · ' + remain + '건 더</button>');
+    } else if (total > 0) {
+      h.push('<div class="live-end">' + fmtNum(total) + '건 모두 표시했어요</div>');
+    }
+    return h.join('');
+  }
   function renderLiveScanSection(today) {
     var st = state.liveG;
-    var counts = liveScanCounts(LIVE_GENERAL, Object.keys(LIVE_PARSED_CHUNK_OF), today);
     var hasFilter = !!(st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
     var h = [];
-    h.push('<section class="live-sec scan-sec" id="liveGeneralSec" aria-label="실시간 공식 목록 일반">');
+    if (state.homePartial) {
+      h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="부분 추출 공고">');
+      h.push('<div class="partial-head"><button type="button" class="link-btn" data-action="home-partial-back">‹ 홈으로</button><b>부분 추출 ' + homePartialPool().length + '건</b></div>');
+      h.push('<p class="partial-note">첨부 공고문에서 확인된 항목이 4/9 이하인 공고예요. 기본 목록에는 넣지 않고 여기서만 보여 드려요 — 요건은 원문에서 직접 확인해 주세요.</p>');
+      h.push('<div id="liveGListWrap">' + homeListWrapHtml() + '</div>');
+      h.push('</section>');
+      return h.join('');
+    }
+    h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="매일 아침 수집 공고 판정 카드">');
     h.push('<div class="search-row">');
     h.push('<div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>'
-      + '<input class="scan-q" id="liveGQ" type="search" autocomplete="off" placeholder="공고명 · 기관 검색" value="' + esc(st.q) + '" data-live-input="general" aria-label="실시간 공고 검색">'
+      + '<input class="scan-q" id="liveGQ" type="search" autocomplete="off" placeholder="공고명 · 기관 검색" value="' + esc(st.q) + '" data-live-input="general" aria-label="공고 검색">'
       + '<button type="button" class="scan-filter-btn' + (hasFilter ? ' on' : '') + '" id="scanFilterBtn" data-action="scan-filter-toggle" aria-expanded="' + (state.scanFilterOpen ? 'true' : 'false') + '" aria-label="출처·지역·마감 필터">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>'
       + (hasFilter ? '<i class="dot"></i>' : '') + '</button></div>');
     h.push('<button type="button" class="cond-btn" data-action="goto-profile" aria-label="내 조건 설정으로 이동">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.4"/><circle cx="8" cy="17" r="2.4"/></svg>내 조건</button>');
     h.push('</div>');
-    h.push('<div class="scan-tabs" role="tablist" aria-label="일반 공고 보기">');
-    [['all', '전체', counts.all], ['parsed', '원문 판독', counts.parsed], ['due', '마감 임박', counts.due]].forEach(function (t) {
-      var on = state.homeScan === t[0];
-      h.push('<button type="button" role="tab" aria-selected="' + (on ? 'true' : 'false') + '" class="scan-tab' + (on ? ' on' : '') + '" data-action="home-scan-tab" data-val="' + t[0] + '">' + t[1] + ' <span class="n">' + fmtNum(t[2]) + '</span></button>');
+    // ① 상시 차별점 1줄 + 정직 표기(매일 아침 수집)
+    h.push('<div class="intro-line"><span class="intro-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg></span>'
+      + '<span class="intro-tx">첨부 공고문까지 읽고, <b>내 조건과 바로 대조해요</b></span>'
+      + '<span class="collect-pill"><i></i>매일 아침 수집</span></div>');
+    // ② 정렬 칩 2개만 (상단 탭 제거)
+    h.push('<div class="sort-chips" role="group" aria-label="공고 정렬">');
+    [['deadline', '마감임박순'], ['latest', '최신순']].forEach(function (o) {
+      var on = (state.homeSort || 'deadline') === o[0];
+      h.push('<button type="button" class="sort-chip' + (on ? ' on' : '') + '" data-action="home-sort" data-val="' + o[0] + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + o[1] + '</button>');
     });
     h.push('</div>');
     if (state.scanFilterOpen) h.push(renderScanFilterPanel());
-    h.push('<div id="liveGListWrap">' + liveListWrapHtml('general') + '</div>');
+    h.push('<div id="liveGListWrap">' + homeListWrapHtml() + '</div>');
     var legLabel = '원문 판정 43공고 · 스펙업 추천 보기';
     if (state.profileSet) {
       var cc = countsForShown();
       legLabel = '내 조건 맞춤 판정(지원 가능 ' + cc.avail + ') · 원문 판정 43공고 · 스펙업 추천 보기';
     }
     h.push('<button type="button" class="scan-legacy-btn" data-action="home-legacy">' + esc(legLabel) + ' ›</button>');
+    h.push('<div class="foot-note">수집 ' + esc(LIVE_N.snapshot) + ' · 품질 컷(9개 요건 중 5개 이상 확인) ' + fmtNum(homeQualityPool().length) + '건 · 저장은 이 브라우저에만</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -1885,10 +2557,10 @@
   }
   function renderFootNote() {
     var scope = state.showLicenseFact
-      ? '공식 OpenAPI 4종(잡알리오 433 · 나라일터 414 · 클린아이 310 · 서울교육일자리포털 426) 실시간 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ')'
-      : '공공데이터포털 공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 실시간 일반 공고 ' + fmtNum(LIVE_N.general) + '건';
-    return '<div class="foot-note">NEXT JOB 비공개 베타 · 판정 2026-12-25 스냅샷 · 실시간 목록 2026-12-28 06:09 · 저장은 이 브라우저에만'
-      + '<br><span class="scope-line">수집 범위: ' + scope + ' + 판정 스냅샷 잡알리오 43공고 · 나라일터 교육청·학교 50건 · 시·도 교육청 자체 게시판(17곳)·시·군·구 지자체·보건소 자체 공고는 아직 미포함(실시간 수집 확대 예정) '
+      ? '공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 매일 아침 수집 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ')'
+      : '공공데이터포털 공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 매일 아침 수집 일반 공고 ' + fmtNum(LIVE_N.general) + '건';
+    return '<div class="foot-note">NEXT JOB 비공개 베타 · 판정 2026-12-25 스냅샷 · 목록 ' + esc(LIVE_N.snapshot) + ' · 저장은 이 브라우저에만'
+      + '<br><span class="scope-line">수집 범위: ' + scope + ' + 판정 스냅샷 잡알리오 43공고 · 나라일터 교육청·학교 50건 · 시·도 교육청 자체 게시판(17곳)·시·군·구 지자체·보건소 자체 공고는 아직 미포함(매일 아침 수집 확대 예정) '
       + '<button type="button" class="link-btn" data-action="open-info">기준 보기</button></span></div>';
   }
 
@@ -1919,7 +2591,7 @@
     var h = [];
 
     // v8.5 — 홈 대청소: '전문면허직 포함' 토글 카드는 내 조건 탭('전문면허직 공고 보기')으로 이동했다.
-    h.push('<div class="home-meta"><button type="button" class="home-back" data-action="home-scan" aria-label="실시간 공고 목록으로 돌아가기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
+    h.push('<div class="home-meta"><button type="button" class="home-back" data-action="home-scan" aria-label="공고 판정 카드 목록으로 돌아가기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
 
     // v8.6 — 실시간 공식 목록 배너(트랙 탭은 renderHome 상단에 유지)
     if (state.showLicenseFact) h.push(renderLiveBanner(false));
@@ -2588,6 +3260,7 @@
     else h.push('<div class="di-key">' + esc(p.title) + '</div>');
     h.push('<div class="di-meta">');
     h.push(plannerFavBtn(p, info, x.availKeys));
+    if (my) h.push('<span class="pl-auto">✓ 자동 저장됨</span>');
     if (info.saved.length) h.push('<span class="tag-my saved">★ 관심 ' + info.saved.length + '</span>');
     if (info.applied.length) h.push('<span class="tag-my applied">✓ 지원 ' + info.applied.length + '</span>');
     h.push('<span class="di-when">' + esc(p.deadline.time ? p.deadline.time + ' 마감' : '마감일') + '</span>');
@@ -2618,6 +3291,7 @@
     h.push('<div class="di-key">' + esc(j.title) + '</div>');
     h.push('<div class="di-meta">');
     h.push('<button type="button" class="di-fav on" data-action="live-like" data-lid="' + esc(j.id) + '" aria-pressed="true" aria-label="관심 해제">★ 관심</button>');
+    h.push('<span class="pl-auto">✓ 자동 저장됨</span>');
     h.push('<span class="di-when">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (pay ? ' · ' + esc(pay) : '') + '</span>');
     h.push('</div>');
     h.push('<div class="di-actions">');
@@ -2693,7 +3367,7 @@
       h.push('</div>');
     }
     if (data.live.length) {
-      h.push('<div class="day-sec"><b>실시간 공고 · 관심</b><span>' + data.live.length + '건</span></div>');
+      h.push('<div class="day-sec"><b>관심 공고</b><span>' + data.live.length + '건</span></div>');
       h.push('<div class="day-items">');
       data.live.forEach(function (j) { h.push(plannerLiveRow(j, today)); });
       h.push('</div>');
@@ -2866,9 +3540,10 @@
     h.push('</div>');
     h.push(renderPlannerDayPanel(sel, today, now));
     h.push(renderPlannerUpcoming(today, now));
-    h.push('<div class="pl-export"><div class="pl-export-h"><b>캘린더에 저장</b><span>관심·지원한 공고 마감을 폰 캘린더에 추가해요</span></div>');
-    h.push('<div class="cal-actions"><button type="button" class="act-btn primary" data-action="ics-saved">내 공고 캘린더에 저장</button>');
-    h.push('<button type="button" class="act-btn" data-action="ics-all">43공고 전체 마감 저장</button></div></div>');
+    // v8.7.4 — ☆ 관심·지원함 체크 → 자동 저장(내 공고·플래너) · 저장 버튼은 '지원 가능 마감 전체 저장' 단일
+    h.push('<div class="pl-export"><div class="pl-export-h"><b>캘린더에 저장</b><span>지원 가능 마감 전체</span></div>');
+    h.push('<div class="auto-saved" id="plAutoSaved"><b>✓</b> ☆ 관심·지원 표시한 공고는 자동으로 플래너에 담겨요</div>');
+    h.push('<div class="cal-actions single"><button type="button" class="act-btn primary" data-action="ics-available">지원 가능 마감 전체 저장</button></div></div>');
     h.push('<div class="foot-note">현재 시각 기준 마감된 공고는 자동으로 숨겨요 · 관심·지원 표시는 이 브라우저에만 저장돼요.</div>');
     el.innerHTML = h.join('');
 
@@ -2920,7 +3595,7 @@
       + '<div class="cell"><div class="num">' + applied.length + '</div><div class="lbl">지원함</div></div>'
       + '<div class="cell"><div class="num">' + pastN + '</div><div class="lbl">마감 지남</div></div></div>');
 
-    h.push('<div class="cal-actions"><button type="button" class="act-btn primary" data-action="ics-saved">내 공고 캘린더에 저장</button></div>');
+    h.push('<div class="auto-saved" id="stAutoSaved"><b>✓</b> 관심·지원 표시는 자동 저장돼요 — 내 공고와 플래너 달력에 바로 반영</div>');
 
     if (!saved.length && !applied.length && !liked.length) {
       h.push('<div class="empty"><b>아직 저장한 공고가 없어요</b>홈 카드에서 ☆관심을 누르거나, 공고 상세에서 「관심」이나 「지원함으로 표시」를 누르면 여기에 모여요.</div>');
@@ -3003,13 +3678,17 @@
     // v8.7.2 — 흩어졌던 ‘전문면허직 포함’·‘교사·면허직 포함’ 토글을 ‘면허직 포함’ 하나로 묶어 내 조건 맨 위에 둔다.
     h.push(renderLicenseUnifiedSection());
     if (!state.profileSet) {
-      h.push('<div class="unset-note">아직 내 조건이 없어요. 아래에서 직접 입력하거나 <b>예시로 체험</b>해 보세요. 조건을 바꾸면 내 조건으로 저장돼요.</div>');
+      // v8.7.4 — 빈 상태로 시작: 예시 값 자동 채움 금지(내 정보 오인 방지)
+      h.push('<div class="empty-banner" id="condEmptyBanner"><span class="empty-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></span>'
+        + '<div><div class="et">아직 내 조건이 비어 있어요</div><div class="es">예시 값은 자동으로 채워지지 않아요.<br>직접 입력하거나, <b>예시로 체험</b>을 누를 때만 채워져요.</div></div></div>');
+    } else if (isExamplePresetId(p.presetId)) {
+      h.push('<div class="ex-banner" id="condExampleBanner">지금 화면은 <b>예시 조건 ' + esc(p.presetId) + '</b>으로 채워져 있어요 — 내 정보가 아니에요. 직접 입력으로 바꾸려면 값을 수정하거나 <b>조건 비우기</b>를 누르세요.</div>');
     }
 
-    // 예시로 체험 (P1~P5 · 특수교사(예시)) — v8.7.3: 3줄 설명문은 ? 말풍선으로 이동
+    // 예시로 체험 (P1~P5 · 특수교사(예시)) — v8.7.4: 누르면 예시 값으로 채워짐 · 내 정보 아님
     h.push('<div class="sec preset-sec"><div class="preset-head"><h2>예시로 체험</h2>'
       + tipHtml('preset', '조건을 직접 입력하기 전에 샘플 프로필로 미리 둘러봅니다.', '특수교사(예시)는 홈에 교육청·학교 공고도 함께 매칭돼요.')
-      + '<span class="preset-small">실측 검증 P1~P5</span></div><div class="sec-body">');
+      + '<span class="preset-small">누르면 예시 값으로 채워짐 · 내 정보 아님</span></div><div class="sec-body">');
     h.push('<div class="preset-row">');
     PRESETS.forEach(function (pr) {
       var active = state.profileSet && p.presetId === pr.id;
@@ -3023,24 +3702,25 @@
     // 기본
     h.push('<div class="sec"><h2>기본</h2><div class="sec-body">');
     h.push('<div class="row2"><div class="field"><div class="flabel"><b>나이 (만)</b>' + rqChip('필수') + '</div>'
-      + '<input class="num-input" type="number" inputmode="numeric" min="15" max="80" step="1" data-field="age" placeholder="예: 36" value="' + esc(p.age == null ? '' : p.age) + '">'
+      + '<input class="num-input" type="number" inputmode="numeric" min="15" max="80" step="1" data-field="age" placeholder="직접 입력" value="' + esc(p.age == null ? '' : p.age) + '">'
       + '<div class="fhint">비워두면 연령·정년 제한을 확인하지 않아요</div></div>'
       + '<div class="field"><div class="flabel"><b>경력 (년)</b>' + rqChip('선택') + '</div>'
-      + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" placeholder="0" value="' + esc(p.experience_years) + '">'
-      + '<div class="fhint">비워두면 신입(0년) 기준으로 판정해요</div></div></div>');
+      + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" placeholder="직접 입력" value="' + esc(p.experience_years == null ? '' : p.experience_years) + '">'
+      + '<div class="fhint">비워두면 경력 요건은 확인 필요로 표시해요</div></div></div>');
     h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('필수') + '</div><div class="seg">'
       + ['남성', '여성'].map(function (g) { return '<button type="button" class="' + (p.gender === g ? 'on' : '') + '" data-action="set-gender" data-val="' + g + '">' + g + '</button>'; }).join('')
-      + '</div><div class="fhint">비워두면 남성·여성 제한 모집단위는 모두 지원 불가로 판정돼요</div></div>');
+      + '</div><div class="fhint">비워두면 성별 제한 문구가 있는 공고만 확인 필요로 표시해요</div></div>');
     h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('필수') + '</div>'
-      + '<select class="sel-input" data-field="education">' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
-      + '<div class="fhint">학력무관은 누구나 통과해요 · 비워두면 학력 요건이 있는 모집단위는 모두 지원 불가로 판정돼요</div></div>');
+      + '<select class="sel-input" data-field="education"><option value=""' + (!p.education ? ' selected' : '') + '>학력 선택</option>' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
+      + '<div class="fhint">학력무관은 누구나 통과해요 · 비워두면 학력 요건은 확인 필요로 표시해요</div></div>');
+    h.push('<div class="fhint cond-hint">값을 입력하면 내 조건으로 저장돼요. 입력 전에는 판정 없이 공고만 보여 드려요.</div>');
     h.push('</div></div>');
 
     // 지역
     h.push('<div class="sec"><h2>희망 지역</h2><div class="sec-body">');
     h.push('<div class="field"><div class="flabel"><b>시·도</b>' + rqChip('필수') + '</div>'
-      + '<select class="sel-input" data-field="region">' + REGION_OPTIONS.map(function (r) { return '<option value="' + r + '"' + (p.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>'
-      + '<div class="fhint">전국 모집 단위는 지역과 관계없이 자동 노출돼요 · 비워두면 전국 단위를 뺀 공고는 모두 지원 불가로 판정돼요</div></div>');
+      + '<select class="sel-input" data-field="region"><option value=""' + (!p.region ? ' selected' : '') + '>시·도 선택</option>' + REGION_OPTIONS.map(function (r) { return '<option value="' + r + '"' + (p.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>'
+      + '<div class="fhint">전국 모집 단위는 지역과 관계없이 자동 노출돼요 · 비워두면 근무지 요건은 확인 필요로 표시해요</div></div>');
     h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>지역 무관 (전국 지원)' + rqChip('선택') + '</b><span>켜면 지역과 관계없이 모든 모집단위를 판정해요</span></div>'
       + '<button type="button" class="switch' + (p.region_flexible ? ' on' : '') + '" data-action="toggle-region-flex" role="switch" aria-checked="' + (!!p.region_flexible) + '" aria-label="지역 무관"></button></div></div>');
     h.push('</div></div>');
@@ -3228,7 +3908,7 @@
     h.push('<div class="nara-head">'
       + '<div class="nara-hrow"><h2 class="nara-h">교육청·학교 공고</h2>'
       + '<span class="nara-chip-match">목록 매칭 <b>' + matchN + '</b></span></div>'
-      + '<div class="nara-sub">내 자격증 <b>' + esc(spCerts.join(', ')) + '</b> · 나라일터 실측 <b>' + total + '건</b> · 2026-12-25 수집 스냅샷 · 실시간 수집 연결 예정</div>'
+      + '<div class="nara-sub">내 자격증 <b>' + esc(spCerts.join(', ')) + '</b> · 나라일터 실측 <b>' + total + '건</b> · 2026-12-25 수집 스냅샷 · 매일 아침 수집 연결 예정</div>'
       + '</div>');
     h.push('<div class="nara-note">이 공고들은 <b>목록 매칭</b>입니다 — 자격증 이름과 공고 직무·교과 키워드가 일치하는 공고를 찾아준 것(자격 키워드 일치 · 원문 확인)이며, 첨부 원문은 판독하지 않아 <b>지원 가능 여부 판정이 아닙니다</b>. 위 요약 숫자(지원 가능 등)에는 포함되지 않습니다.</div>');
     h.push('<div class="nara-chips" role="group" aria-label="교육청·학교 공고 보기">'
@@ -3485,66 +4165,140 @@
     }
     return esc(pfShort(f, 46)) + more;
   }
+  function parsedHostOf(url) {
+    try { return String(url || '').split('/')[2] || '원문'; } catch (e) { return '원문'; }
+  }
+  function homeVdBadgeHtml(v, plainLabel) {
+    if (!v) return '<span class="vd plain">' + esc(plainLabel || '원문 판독') + '</span>';
+    if (v.status === PV_AVAIL) return '<span class="vd ok">✓ 지원 가능</span>';
+    if (v.status === PV_CHECK) return '<span class="vd chk">? 확인 필요</span>';
+    return '<span class="vd no">✗ 조건 미달</span>';
+  }
+  function parsedFieldLabel(fn) {
+    return fn === '급여/보수' ? '급여' : (fn === '접수마감' ? '마감 시각' : fn);
+  }
   function parsedSheetHtml(id) {
     var j = LIVE_BY_ID[id], p = LIVE_PARSED[id];
     if (!j || !p) return '';
     var today = todayStr();
     var fields = parsedFields(p);
-    var sum = parsedSummary(p);
-    var dd = liveDday(j, today);
-    var srcName = LIVE_SOURCES[j.src] || j.src;
-    var needFieldN = sum.need + sum.api;
     var byName = {};
     for (var i = 0; i < fields.length; i++) byName[fields[i].name] = fields[i];
+    var sum = parsedSummary(p);
+    var req = pvRecordReq(p);
+    var dg = LIVE_PARSED_DIGEST[id] || [];
+    var v = state.profileSet ? pvVerdict(req, state.profile) : null;
+    var dd = liveDday(j, today);
+    var srcName = LIVE_SOURCES[j.src] || j.src;
     var liked = isLiveLiked(id);
+    var isEx = state.profileSet && isExamplePresetId(state.profile.presetId);
+    var host = parsedHostOf(j.url);
+    var chkByKey = {};
+    if (v) for (i = 0; i < v.checks.length; i++) chkByKey[v.checks[i].key] = v.checks[i];
     var h = [];
-    h.push('<div class="psheet">');
-    // 상단 헤더
+    h.push('<div class="psheet v874">');
     h.push('<div class="ps-topbar"><h2 id="sheetTitle">공고 상세</h2><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
-    h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + liveCardBadgesHtml(j, today, true) + '</div></div>');
+    h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + homeVdBadgeHtml(v) + (dd.rolling ? '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">상시 모집</span>' : '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">' + esc(dd.label) + ' · ' + esc(shortDateKo(j.deadline)) + (dg[PV_DI.TIME] ? ' ' + esc(dg[PV_DI.TIME]) : '') + '</span>') + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
-    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
-    // 핵심 1줄 결론
-    var c1 = parsedEduShort(byName['학력']) + ' · ' + parsedExpShort(byName['경력']) + ' · ' + parsedLicShort(byName['필수 자격증']);
-    var payF = byName['급여/보수'];
-    var payTxt = (payF && payF.status === PARSED_STATUS.OK) ? pfShort(payF, 26) : livePayText(j);
-    var c2 = [j.emp || '', payTxt || '급여 원문 확인'].join(' · ');
-    h.push('<div class="sum-box"><div class="lab"><i></i>핵심 한 줄</div><div class="txt">' + esc(c1) + '<br><em>→ ' + esc(c2) + '</em></div></div>');
-    // 2열 요약표 9행
-    h.push('<div class="tbl ps-summary">');
-    for (var fi = 0; fi < fields.length; fi++) {
-      var f = fields[fi];
-      var rowLabel = f.name === '급여/보수' ? '급여' : (f.name === '접수마감' ? '마감 시각' : f.name);
-      var valHtml, isNeedV = false;
-      if (f.name === '접수마감') {
-        valHtml = dd.rolling ? '상시 모집' : esc(dotDateKo(j.deadline)) + ' <span class="dd9">· ' + esc(dd.label) + '</span>';
-      } else {
-        isNeedV = f.status !== PARSED_STATUS.OK;
-        valHtml = parsedSummaryValue(f, f.name);
-      }
-      h.push('<div class="row" data-field="' + esc(f.name) + '" data-status="' + esc(f.status) + '"><div class="k">' + esc(rowLabel) + '</div><div class="v' + (isNeedV ? ' need' : '') + '">' + valHtml + '</div></div>');
+    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (j.emp ? ' · ' + esc(j.emp) : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
+      + (state.profileSet ? ' · <span class="excond' + (isEx ? ' ex' : '') + '">' + esc(homeCondLabel()) + '</span>' : '') + '</div>');
+    // ① 판정 배지 + 사유 요약
+    if (v) {
+      var vcls = v.status === PV_AVAIL ? 'ok' : v.status === PV_CHECK ? 'chk' : 'no';
+      var vminis = (v.minis || []).map(function (m) { return '<span class="mini ' + m.cls + '">' + esc(m.text) + '</span>'; }).join('');
+      h.push('<div class="vbanner ' + vcls + '" data-vstatus="' + v.status + '"><div class="v1">' + homeVdBadgeHtml(v).replace(/<[^>]+>/g, '') + '</div>'
+        + '<div class="v2">' + esc(v.core) + '</div>'
+        + '<div class="v3">' + (v.failN ? '미달 ' + v.failN + '개' : '') + (v.failN && v.okN ? ' · ' : '') + (v.okN ? '충족 ' + v.okN + '개' : '') + (v.okN || v.failN ? '' : '원문에서 확인된 요건으로 대조했어요')
+        + (vminis ? ' <span class="vminis">' + vminis + '</span>' : '') + '</div></div>');
+    } else {
+      h.push('<div class="vbanner none"><div class="v1">내 조건 입력 전</div><div class="v2">내 조건을 입력하면 이 공고 요건과 1:1 대조해 드려요</div><div class="v3">지금은 공고문에서 확인된 요건만 보여 드려요</div></div>');
     }
-    h.push('</div>');
-    // 기본 접힘 아코디언 3개
-    h.push('<div class="accs" id="parsedAccs">');
-    // 1) 판정 이유 & 체크리스트
-    h.push('<details class="acc" data-acc="check"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>판정 이유 &amp; 체크리스트<span class="sub">요건 ' + fields.length + '개 · 확인됨 ' + sum.ok + '</span></summary><div class="acc-b">');
-    h.push('<p class="acc-note">실시간 공식 목록 공고라 지원 가능/불가 자동 판정은 하지 않아요. 공고문에서 확인된 ' + sum.ok + '개 요건을 그대로 체크리스트로 정리했어요.</p>');
-    for (fi = 0; fi < fields.length; fi++) {
-      f = fields[fi];
-      var ok = f.status === PARSED_STATUS.OK;
-      h.push('<div class="chk" data-field="' + esc(f.name) + '" data-status="' + esc(f.status) + '"><span class="ic' + (ok ? '' : ' q') + '">' + (ok ? '✓' : '!') + '</span><div>');
-      h.push('<span class="fn">' + esc(f.name) + '</span>');
-      if (ok) {
-        h.push('<b>' + esc(pfShort(f, 90)) + '</b>' + (f.items.length > 1 ? ' <span class="muted">외 ' + (f.items.length - 1) + '개 요건</span>' : ''));
-      } else {
-        h.push('<b>원문 확인 필요</b>');
-        if (f.apiMetaFallback) h.push(' <span class="muted">' + esc(f.apiMetaFallback) + ' — 공식 API 목록 정보로 보완했어요 · 원문 확인 필요</span>');
+    // ② 내 조건 ↔ 공고 요건 1:1 대조 (명시된 요건만)
+    var CMP_KEYS = ['학력', '경력', '필수 자격증', '지역'];
+    var cmpRows = [];
+    for (i = 0; i < CMP_KEYS.length; i++) {
+      var fn = CMP_KEYS[i], f = byName[fn];
+      if (!f || f.status !== PARSED_STATUS.OK) continue;
+      var ck = chkByKey[fn];
+      var rcls = ck ? (ck.r === 'ok' ? 'ok' : ck.r === 'fail' ? 'no' : 'chk') : 'na';
+      var rtx = ck ? (ck.r === 'ok' ? '✓ 충족' : ck.r === 'fail' ? '✗ 미달' : '? 확인 필요') : (state.profileSet ? '' : '대조 전');
+      var ico = ck ? (ck.r === 'ok' ? '✓' : ck.r === 'fail' ? '✗' : '?') : '·';
+      var reqTxt = f.items.map(function (x) { return String(x.value || ''); }).join(' · ');
+      cmpRows.push('<div class="cmp-row" data-field="' + esc(fn) + '" data-res="' + esc(ck ? ck.r : '') + '">'
+        + '<div class="cmp-top"><span class="cmp-name"><span class="ico ' + rcls + '">' + ico + '</span>' + esc(fn) + '</span><span class="cmp-res ' + rcls + '">' + esc(rtx) + '</span></div>'
+        + '<div class="cmp-lines">' + (state.profileSet ? '<span class="cmp-k">내 조건</span><span class="cmp-v mine">' + esc(pvMineText(fn, state.profile)) + '</span>' : '')
+        + '<span class="cmp-k">공고 요건</span><span class="cmp-v">' + esc(reqTxt.length > 150 ? reqTxt.slice(0, 149) + '…' : reqTxt) + (f.items.length > 1 ? ' <span class="more">요건 ' + f.items.length + '개</span>' : '') + '</span></div></div>');
+    }
+    h.push('<div class="sect-h"><span class="h">내 조건 ↔ 공고 요건 1:1 대조</span><span class="s">명시된 요건만</span></div>');
+    h.push('<div class="cmp">' + (cmpRows.length ? cmpRows.join('') : '<div class="cmp-empty">원문에서 확인된 요건이 없어요</div>') + '</div>');
+    // ③ 미기재·미추출 압축 박스 (3단계 상태: 서류 내 제한문구 없음[회색] / 원문 직접 확인[주황])
+    var needRows = [];
+    for (i = 0; i < fields.length; i++) {
+      var ff = fields[i];
+      if (ff.status === PARSED_STATUS.OK) continue;
+      var tier = parsedFieldTier(p, ff.name);
+      var tag;
+      if (tier === TIER_NORESTRICT) tag = '<span class="tag2 gray">서류 내 제한문구 없음</span>';
+      else {
+        var note = parsedFieldNote(p, ff.name);
+        if (ff.apiMetaFallback) note = (note ? note + ' · ' : '') + ff.apiMetaFallback;
+        tag = '<span class="tag2 orange">원문 직접 확인</span>' + (note ? '<span class="note">' + esc(note) + '</span>' : '');
       }
-      if (f.need && f.need.length) {
+      needRows.push('<div class="needrow" data-field="' + esc(ff.name) + '" data-tier="' + tier + '"><span class="nk">' + esc(parsedFieldLabel(ff.name)) + '</span>' + tag + '</div>');
+    }
+    if (needRows.length) {
+      h.push('<div class="needbox" id="parsedNeedBox">');
+      h.push('<div class="nh"><span>미기재·미추출 ' + needRows.length + '건</span><span class="cnt">원문 링크에서 확인</span></div>');
+      h.push(needRows.join(''));
+      h.push('<div class="needlink"><span>원문 공고문에서 직접 확인</span><a href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">' + esc(host) + ' ↗</a></div>');
+      h.push('</div>');
+    }
+    // ④ 공고 요약 4칸
+    h.push('<div class="sect-h"><span class="h">공고 요약</span><span class="s">확인 ' + req.ok + '/9</span></div>');
+    h.push('<div class="dsum">'
+      + '<div class="cell"><span class="fk">채용</span><span class="fv">' + esc(dg[PV_DI.COUNT] || '—') + '</span></div>'
+      + '<div class="cell"><span class="fk">급여</span><span class="fv">' + esc(dg[PV_DI.PAYCARD] || '—') + '</span></div>'
+      + '<div class="cell"><span class="fk">근무지</span><span class="fv">' + esc(dg[PV_DI.REG_SHORT] || (j.reg || '—')) + '</span></div>'
+      + '<div class="cell"><span class="fk">마감</span><span class="fv">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline) + (dg[PV_DI.TIME] ? ' ' + dg[PV_DI.TIME] : ''))) + '</span></div>'
+      + '</div>');
+    // ⑤ 접힌 아코디언 3개: 원문 근거 · 판정 이유 & 체크리스트 · API 원본
+    h.push('<div class="accs" id="parsedAccs">');
+    h.push('<details class="acc ev-acc" data-acc="ev"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>원문 근거 문장 ' + sum.items + '개 보기<span class="sub">공고문 원문 ›</span></summary><div class="acc-b">');
+    var evAny = false;
+    for (i = 0; i < fields.length; i++) {
+      var fe = fields[i];
+      if (fe.status !== PARSED_STATUS.OK || !fe.items.length) continue;
+      evAny = true;
+      h.push('<div class="ev" data-field="' + esc(fe.name) + '"><div class="fn">' + esc(fe.name) + '</div>');
+      for (var ii = 0; ii < fe.items.length; ii++) {
+        var it = fe.items[ii];
+        h.push('<div class="vv">' + esc(it.value) + '</div>' + (it.quote ? '<div class="qq">' + esc(it.quote) + '</div>' : ''));
+      }
+      h.push('</div>');
+    }
+    if (!evAny) h.push('<p class="acc-note">공고문에서 확인된 근거 문장이 없어요.</p>');
+    h.push('</div></details>');
+    h.push('<details class="acc" data-acc="check"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>판정 이유 &amp; 체크리스트<span class="sub">요건 ' + fields.length + '개 · 확인됨 ' + sum.ok + '</span></summary><div class="acc-b">');
+    h.push('<p class="acc-note">첨부 공고문에서 확인된 요건을 공고 요건 그대로 정리했어요. 명시되지 않은 제한은 <b>서류 내 제한문구 없음</b>(회색), 원문에서 직접 확인해야 하는 항목은 <b>원문 직접 확인</b>(주황)으로 구분해요. 최종 자격은 원문 공고로 확인해 주세요.</p>');
+    for (i = 0; i < fields.length; i++) {
+      var fc = fields[i], okc = fc.status === PARSED_STATUS.OK;
+      var tct = parsedFieldTier(p, fc.name);
+      h.push('<div class="chk" data-field="' + esc(fc.name) + '" data-status="' + esc(fc.status) + '" data-tier="' + tct + '"><span class="ic' + (okc ? '' : (tct === TIER_NORESTRICT ? ' nr' : ' q')) + '">' + (okc ? '✓' : (tct === TIER_NORESTRICT ? '–' : '!')) + '</span><div>');
+      h.push('<span class="fn">' + esc(fc.name) + '</span>');
+      if (okc) {
+        h.push('<b>' + esc(pfShort(fc, 90)) + '</b>' + (fc.items.length > 1 ? ' <span class="muted">외 ' + (fc.items.length - 1) + '개 요건</span>' : ''));
+      } else if (tct === TIER_NORESTRICT) {
+        h.push('<b class="nr-tx">서류 내 제한문구 없음</b>');
+      } else {
+        h.push('<b class="dr-tx">원문 직접 확인</b>');
+        var nn = parsedFieldNote(p, fc.name);
+        if (nn) h.push(' <span class="muted">' + esc(nn) + '</span>');
+        if (fc.apiMetaFallback) h.push(' <span class="api-fb">' + esc(fc.apiMetaFallback) + '</span>');
+      }
+      if (fc.need && fc.need.length) {
         h.push('<ul class="ps-needs">');
-        for (var nk = 0; nk < f.need.length; nk++) {
-          var nd = f.need[nk];
+        for (var nk = 0; nk < fc.need.length; nk++) {
+          var nd = fc.need[nk];
           h.push('<li class="ps-needitem"><div class="ps-nline"><span class="ps-ntag">원문 확인 필요</span><span class="ps-nval">' + esc(nd.value) + '</span></div>' + (nd.note ? '<div class="ps-nnote">' + esc(nd.note) + '</div>' : '') + '</li>');
         }
         h.push('</ul>');
@@ -3552,39 +4306,23 @@
       h.push('</div></div>');
     }
     h.push('</div></details>');
-    // 2) 공고문 원문 근거 보기
-    h.push('<details class="acc" data-acc="ev"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>공고문 원문 근거 보기<span class="sub">근거 문장 ' + sum.items + '개</span></summary><div class="acc-b">');
-    var evAny = false;
-    for (fi = 0; fi < fields.length; fi++) {
-      f = fields[fi];
-      if (f.status !== PARSED_STATUS.OK || !f.items.length) continue;
-      evAny = true;
-      h.push('<div class="ev" data-field="' + esc(f.name) + '"><div class="fn">' + esc(f.name) + '</div>');
-      for (var ii = 0; ii < f.items.length; ii++) {
-        var it = f.items[ii];
-        h.push('<div class="vv">' + esc(it.value) + '</div>' + (it.quote ? '<div class="qq">' + esc(it.quote) + '</div>' : ''));
-      }
-      h.push('</div>');
-    }
-    if (!evAny) h.push('<p class="acc-note">공고문에서 확인된 근거 문장이 없어요.</p>');
-    h.push('</div></details>');
-    // 3) API 원본 · 판독 주의사항
-    h.push('<details class="acc" data-acc="api"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>API 원본 · 판독 주의사항<span class="sub">' + esc(srcName) + ' · 주의 ' + needFieldN + '</span></summary><div class="acc-b">');
+    h.push('<details class="acc" data-acc="api"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>API 원본 · 판독 주의사항<span class="sub">' + esc(srcName) + ' · 주의 ' + (sum.need + sum.api) + '</span></summary><div class="acc-b">');
     h.push('<div class="kv"><span class="k">출처</span><span class="v">' + esc(srcName) + ' (공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + ')</span></div>');
     h.push('<div class="kv"><span class="k">공고 ID</span><span class="v">' + esc(j.id) + '</span></div>');
     h.push('<div class="kv"><span class="k">지역 · 고용</span><span class="v">' + esc(j.reg || '—') + ' · ' + esc(j.emp || '—') + '</span></div>');
     h.push('<div class="kv"><span class="k">등록 · 마감</span><span class="v">' + esc(j.posted || '—') + ' · ' + esc(String(j.deadline || '—').slice(0, 10)) + '</span></div>');
     h.push('<div class="kv"><span class="k">원문 URL</span><span class="v">' + esc(j.url) + '</span></div>');
-    h.push('<div class="kv"><span class="k">판독</span><span class="v">확인됨 ' + sum.ok + '필드 · 원문 확인 필요 ' + needFieldN + '필드 · 판독 참고 메모 ' + ((p.notes || []).length) + '건 (자동 접지 통과)</span></div>');
+    h.push('<div class="kv"><span class="k">판독</span><span class="v">확인됨 ' + sum.ok + '필드 · 원문 확인 필요 ' + (sum.need + sum.api) + '필드(제한문구 없음 ' + (dg[PV_DI.LIM] | 0) + ' · 원문 직접 확인 ' + ((sum.need + sum.api) - (dg[PV_DI.LIM] | 0)) + ') · 판독 참고 메모 ' + ((p.notes || []).length) + '건</span></div>');
     if (p.notes && p.notes.length) {
       h.push('<ul class="ps-notes">');
       for (var ni = 0; ni < p.notes.length; ni++) h.push('<li>' + esc(p.notes[ni]) + '</li>');
       h.push('</ul>');
     }
-    h.push('<p class="acc-note">첨부 공고문을 판독해 요건을 정리한 내용이에요. 합격·지원 가능 여부를 판정한 것이 아니며, 공고문에서 확인되지 않은 항목은 <b>원문 확인 필요</b>로 표시했어요. 최종 확인은 원문 공고로 해 주세요.</p>');
-    h.push('<div class="ps-foot">첨부 공고문 자동 판독 결과' + (LIVE_PARSED_META.generated_at ? ' (' + esc(String(LIVE_PARSED_META.generated_at).slice(0, 10)) + ' 기준)' : '') + ' · 확인됨 ' + sum.items + '개 항목 · 원문 확인 필요 ' + (sum.ungrounded + needFieldN) + '개 항목. 자동 판독이라 누락·오류가 있을 수 있어요.</div>');
+    h.push('<p class="acc-note">첨부 공고문을 판독해 요건을 정리한 내용이에요. 자동 판독이라 누락·오류가 있을 수 있으며, 최종 확인은 원문 공고로 해 주세요.</p>');
+    h.push('<div class="ps-foot">첨부 공고문 자동 판독 결과' + (LIVE_PARSED_META.generated_at ? ' (' + esc(String(LIVE_PARSED_META.generated_at).slice(0, 10)) + ' 기준)' : '') + ' · 확인됨 ' + sum.items + '개 항목 · 원문 확인 필요 ' + (sum.ungrounded + sum.need + sum.api) + '개 항목</div>');
     h.push('</div></details>');
     h.push('</div>');
+    h.push('<div class="hint">확인된 요건은 공고문 원문 근거로 대조했어요 · 최종 자격은 원문 공고로 확인하세요</div>');
     // 하단 고정 CTA — ☆ 관심 토글 + 지원하기(원문) ↗
     h.push('<div class="ps-cta"><button type="button" class="fav' + (liked ? ' on' : '') + '" data-action="live-like" data-lid="' + esc(id) + '" aria-pressed="' + (liked ? 'true' : 'false') + '"><span class="fav-ic">' + (liked ? '★' : '☆') + '</span><span>관심</span></button>'
       + '<a class="go ps-orig" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">지원하기 ↗</a></div>');
@@ -3667,52 +4405,20 @@
   }
 
   function openInfoSheet() {
-    var ev = META.eval || {};
-    var cn = META.counts || {};
+    // v8.7.4 — 우상단 ? 안내 모달: 3줄 핵심 + 아이콘 + 수집일·품질 컷 1줄 (긴 설명·API 목록 제거)
+    var q = homeQualityPool().length;
+    var icCal = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>';
+    var icDoc = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg>';
+    var icLink = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg>';
     var h = [];
-    h.push('<h2 id="sheetTitle">이 베타의 기준</h2>');
-    h.push('<p class="sheet-sub">2026-12-25에 수집·판정한 43공고 스냅샷(판정 데이터는 실시간 자동 수집이 아닙니다) + 2026-12-28 06:09 공공데이터포털 공식 OpenAPI 4종 실시간 목록 ' + fmtNum(LIVE_N.total) + '건 · 아래 숫자와 한계를 그대로 공개해요</p>');
-    // v8.2 — 수집 범위 투명 표시(형님 피드백: “이 앱만 봤다가 놓치는 공고가 있으면 쓰는 의미가 없다”)
-    // v8.6 — 실제 데이터 출처 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털)과 판정 스냅샷(43공고 + 특수교사 나라일터 50건)을 구분해 공개 · 미포함 범위도 숨김 없이.
-    h.push('<div class="scope-box" id="scopeBox">');
-    h.push('<div class="scope-row scope-in"><b>현재 포함</b><ul>');
-    h.push('<li><b>실시간 공식 OpenAPI 4종</b> — 잡알리오 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.alio : '-') + ' · 나라일터 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.narajob : '-') + ' · 클린아이 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.cleaneye : '-') + ' · 서울교육일자리포털 ' + (LIVE_COUNTS.by_source ? LIVE_COUNTS.by_source.seoul_edu : '-') + ' = 활성 ' + fmtNum(LIVE_N.total) + '건 (일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' [교사 ' + fmtNum(LIVE_N.teacher) + ' · 전문면허직 ' + fmtNum(LIVE_N.pro) + ']) — ' + esc(LIVE_N.snapshot) + ' · <b>공고 목록 · 원문 확인</b> (첨부 공고문 판독 전) · 혼합 공고는 교사·면허직 트랙에만 둡니다</li>');
-    h.push('<li><b>잡알리오(ALIO)</b> 공고 ' + cn.postings + '건 — 2026-12-25 스냅샷 · ' + cn.postings + '공고 / ' + cn.units + '모집단위 (기본 표시 ' + cn.visible_units_default + ' · 전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + ') · 첨부 공고문 판정 완료</li>');
-    if (LIVE_N.parsed > 0) {
-      var pm = LIVE_PARSED_META || {};
-      h.push('<li><b>첨부 공고문 판독 완료</b> — 실시간 일반 목록 중 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건(9개 요건 필드: 모집분야·채용인원·학력·경력·필수 자격증·지역·급여/보수·근무시간·접수마감) · 확인됨 ' + fmtNum(pm.confirmed || 0) + '필드 · 원문 확인 필요 ' + fmtNum((pm.need || 0) + (pm.api_meta || 0)) + '필드(API 메타 보완 ' + fmtNum(pm.api_meta || 0) + ' 포함) · 자동 접지(원문 근거 대조) 통과 항목만 확인됨으로 표시하고, 합격·지원 가능 여부 판정은 하지 않습니다</li>');
-    }
-    h.push('<li><b>나라일터</b> 교육청·학교 공고 ' + SP_POSTINGS.length + '건 — 2026-12-25 스냅샷 · 내 조건에 특수교사 자격증을 고른 경우 <b>목록 매칭</b>으로 표시(판정 아님)</li>');
-    h.push('<li>텍스트 공고문 ' + cn.postings + '건을 판정 대상으로 사용 — 이미지 공고 ' + cn.image_postings_excluded + '건 제외</li>');
-    h.push('</ul></div>');
-    h.push('<div class="scope-row scope-out"><b>아직 미포함</b><ul>');
-    h.push('<li>시·도 교육청 자체 게시판(17곳)</li>');
-    h.push('<li>시·군·구 지자체·보건소 자체 공고</li>');
-    h.push('<li>공식 OpenAPI 4종 공고의 첨부 공고문(PDF·HWP) 판독 — 현재 대구·경북 일반 ' + fmtNum(LIVE_N.parsed) + '건을 뺀 나머지 ' + fmtNum(Math.max(0, LIVE_N.general - LIVE_N.parsed)) + '건은 첨부를 판독하지 않아 임의 판정 없이 공고 정보만 표시합니다(교사·면허직 포함)</li>');
-    h.push('</ul><p class="scope-plan">아직 수집하지 않는 범위예요 · 실시간 수집 확대 예정</p></div>');
+    h.push('<div class="help-sheet" id="helpSheet">');
+    h.push('<div class="sh-row"><div><h2 id="sheetTitle">NEXT JOB, 이렇게 동작해요</h2><div class="sub">수집·판독 기준 — 딱 3줄이면 충분해요</div></div><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
+    h.push('<div class="hrow"><span class="hic i1">' + icCal + '</span><div><div class="hnum">01</div><div class="htx">공식 4곳에서 매일 아침 자동 수집</div></div></div>');
+    h.push('<div class="hrow"><span class="hic i2">' + icDoc + '</span><div><div class="hnum">02</div><div class="htx">첨부 공고문을 읽고 내 조건과 1:1 대조</div></div></div>');
+    h.push('<div class="hrow"><span class="hic i3">' + icLink + '</span><div><div class="hnum">03</div><div class="htx">미확인·최종 요건은 원문 링크로 확인</div></div></div>');
+    h.push('<div class="hfoot"><span>수집 ' + esc(LIVE_N.snapshot) + ' · ' + fmtNum(LIVE_N.parsed) + '건 판독</span><span>품질 컷 통과 ' + fmtNum(q) + '건</span></div>');
+    h.push('<button type="button" class="act-btn primary help-ok" data-action="sheet-close">확인</button>');
     h.push('</div>');
-    h.push('<table class="eval-table">');
-    h.push('<tr><th>수집 기준</th><td>2026-12-25 스냅샷 · ' + cn.postings + '공고 · ' + cn.units + '모집단위 (텍스트 공고문)</td></tr>');
-    h.push('<tr><th>이번 베타에서 제외</th><td>이미지 공고 ' + cn.image_postings_excluded + '건 제외 · 전문면허직 ' + cn.pro_license_units + '단위(기본 숨김 · 내 조건 ‘면허직 포함’ 토글 OFF) · 면허 확인 필요 ' + cn.check_required_units + '단위 기본 숨김</td></tr>');
-    h.push('<tr><th>판정 정확도 (4가지 판정)</th><td>' + (ev.verdict_accuracy * 100).toFixed(2) + '% (' + ev.verdict_correct + '/' + ev.verdict_pairs + ')</td></tr>');
-    h.push('<tr><th>모집단위 인식</th><td>F1 ' + (ev.unit_f1 * 100).toFixed(2) + '% (재현율 ' + (ev.unit_recall * 100).toFixed(2) + '% · 정밀도 ' + (ev.unit_precision * 100).toFixed(2) + '% · ' + ev.matched + '/' + ev.gt_units + ')</td></tr>');
-    h.push('<tr><th>위험한 오판</th><td>지원 가능 오판 ' + ev.M2 + '건 · 불가→조건부 ' + ev.M3 + '건 · 양성 누락 ' + ev.M1 + '건</td></tr>');
-    h.push('<tr><th>양성 적중</th><td>' + ev.positive_hits + '/' + ev.positive_support + ' (지원 가능 6/6 · 조건부 0/8)</td></tr>');
-    h.push('<tr><th>판정 보류율</th><td>' + ev.hold_rate + '% (' + ev.hold_total + '/' + ev.verdict_pairs + ')</td></tr>');
-    h.push('<tr><th>전부 불가로 찍은 기준선 대비</th><td>' + ev.all_not_eligible_baseline_same_units + '% 대비 +' + (ev.verdict_accuracy * 100 - ev.all_not_eligible_baseline_same_units).toFixed(2) + '%p</td></tr>');
-    h.push('</table>');
-    h.push('<ul class="note-list">');
-    (META.honesty_notes || []).forEach(function (n) { h.push('<li>' + esc(n) + '</li>'); });
-    h.push('<li><b>교육청·학교 공고</b>: 나라일터 실측 ' + SP_POSTINGS.length + '건(2026-12-25 스냅샷) — 내 조건의 자격증에 특수교사 자격증을 선택하면 홈에 <b>목록 매칭</b>으로 함께 표시됩니다. 자격 키워드 일치일 뿐 모집단위 판정(지원 가능 여부)이 아니며, 원문 공고 확인이 기준입니다. 실시간 수집 확대 예정.</li>');
-    h.push('<li><b>실시간 공식 목록(교사·면허직 포함)</b>: 공공데이터포털 OpenAPI 4종에서 ' + esc(LIVE_N.snapshot) + '에 수집한 활성 공고 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ') 중 일반 대구·경북 ' + fmtNum(LIVE_N.parsed) + '건은 첨부 공고문까지 판독해 요건을 정리했고(판정 아님), 나머지는 첨부 공고문을 아직 판독하지 않아 <b>공고 목록 · 원문 확인</b>으로만 표시합니다. 내 조건 맨 위의 <b>면허직 포함</b> 토글(기본 OFF)을 켜면 홈에 교사·면허직 팩트 전용 탭이 열리고, 바로 아래 직렬 칩(교사·특수교사·보건/간호·약사 등 실측 1건 이상인 직렬)으로 좁혀 볼 수 있으며 임의 판정은 하지 않습니다. 일반 공고·스펙업 추천에는 섞이지 않습니다.</li>');
-    h.push('<li><b>급여</b>: 서울교육일자리포털은 API 급여 금액이 0(미제공)으로만 내려와 급여를 표시하지 않습니다(원문 확인). 클린아이에서 확인된 양수 급여만 표시하며, 금액이 없는 값은 표시하지 않습니다.</li>');
-    h.push('<li>면허 필터: 결정적 재분류(단위명+필수조건)로 ' + (cn.pro_license_units + cn.check_required_units) + '개 단위 제외(전문면허직 ' + cn.pro_license_units + ' · 면허 확인 필요 ' + cn.check_required_units + '). 모델이 표시한 저장 플래그와 ' + cn.model_flag_disagree + '건 불일치.</li>');
-    h.push('<li><b>전문면허직</b>: 의사·약사·간호사·변호사 등 ' + cn.pro_license_units + '단위는 지원 가능 여부를 임의 판정하지 않습니다. 내 조건 맨 위의 ‘면허직 포함’ 토글(기본 OFF)을 켜면 개별 모집단위는 ‘' + esc(PRO_DASH) + '’ 표시(' + esc(PRO_DASH_ARIA) + ')만, 공고 카드 펼침 상단 안내에 ‘원문 보기’ 링크 1개만 보여 줍니다. 일반 자격증 목록·스펙업 추천에는 섞이지 않습니다.</li>');
-    h.push('<li>근무조건은 공고문 원문에서 정리한 내용이라 누락·오류가 있을 수 있습니다 — 원문 공고와 함께 확인하세요.</li>');
-    h.push('<li>지역 표기가 다르게 적힌 단위(예: 충청·경상북도·김해·지방)는 희망 지역과 맞지 않는 것으로 보수적으로 처리돼요. 「지역 무관」을 켜거나 원문 공고에서 근무지를 확인하세요.</li>');
-    h.push('<li>API 키 0 · 외부 요청 0 · 저장은 이 브라우저 localStorage에만.</li>');
-    h.push('</ul>');
-    h.push('<div class="sheet-actions"><button type="button" class="act-btn primary" data-action="sheet-close">닫기</button></div>');
     openSheet(h.join(''));
   }
 
@@ -3835,7 +4541,7 @@
       uid: 'nextjob-live-' + String(j.id).replace(/[^A-Za-z0-9]/g, '-'),
       date: String(j.deadline || '').slice(0, 10),
       title: '[NEXT JOB] ' + (j.org || '') + ' — ' + (j.title || '') + ' 마감',
-      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (j.emp ? ' · ' + j.emp : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 실시간 공식 목록(공고 목록 · 원문 확인)',
+      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (j.emp ? ' · ' + j.emp : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 매일 아침 수집 공식 목록(공고 목록 · 원문 확인)',
       url: j.url
     };
   }
@@ -3844,6 +4550,30 @@
     var ics = buildICS([icsItemForLive(j)]);
     downloadText('nextjob-' + String(id).replace(/[^A-Za-z0-9]/g, '-') + '-deadline.ics', ics, 'text/calendar');
     showToast('이 공고 마감일을 캘린더 파일로 저장했어요');
+    return ics;
+  }
+  function exportAvailableIcs() {
+    // v8.7.4 단일 저장 버튼 — 지금 조건으로 '지원 가능'한 공고 마감만 모아 캘린더(.ics)로 저장
+    if (!state.profileSet) { showToast('내 조건을 설정하면 지원 가능한 공고 마감을 한 번에 저장할 수 있어요'); return null; }
+    var items = [], i;
+    var pool = homeQualityPool();
+    for (i = 0; i < pool.length; i++) {
+      var j = pool[i], v = liveVerdictOf(j.id);
+      if (v && v.status === PV_AVAIL && !liveIsRolling(j)) items.push(icsItemForLive(j));
+    }
+    for (i = 0; i < UNITS.length; i++) {
+      var rec = UNITS[i], u = rec.unit;
+      if (!isUnitShown(u) || isProUnit(u)) continue;
+      var vv = state.verdicts[u.key];
+      if (vv && verdictTone(vv.status) === 'avail') items.push(icsItemForUnit(rec));
+    }
+    if (plannerSpOn()) {
+      for (i = 0; i < SP_POSTINGS.length; i++) { var sp = SP_POSTINGS[i]; if (sp.deadline && naraIsMatch(sp)) items.push(icsItemForNara(sp)); }
+    }
+    if (!items.length) { showToast('지원 가능한 공고 마감이 없어요'); return null; }
+    var ics = buildICS(items);
+    downloadText('nextjob-available-deadlines.ics', ics, 'text/calendar');
+    showToast('지원 가능 마감 ' + items.length + '건을 캘린더 파일로 저장했어요');
     return ics;
   }
   function exportAllIcs() {
@@ -3924,7 +4654,33 @@
     }
     var action = el.dataset.action;
     var key = el.dataset.key;
-    if (action === 'home-scan-tab') {
+    if (action === 'home-sort') {
+      state.homeSort = el.dataset.val === 'latest' ? 'latest' : 'deadline';
+      state.liveG.limit = LIVE_PAGE_SIZE;
+      render();
+      var hms = $('main'); if (hms) hms.scrollTop = 0;
+    }
+    else if (action === 'home-partial') {
+      state.homePartial = true; state.scanFilterOpen = false; state.liveG.limit = LIVE_PAGE_SIZE;
+      render();
+      var hmp = $('main'); if (hmp) hmp.scrollTop = 0;
+    }
+    else if (action === 'home-partial-back') {
+      state.homePartial = false; state.liveG.limit = LIVE_PAGE_SIZE;
+      render();
+      var hmb = $('main'); if (hmb) hmb.scrollTop = 0;
+    }
+    else if (action === 'live-star') {
+      toggleLiveLike(el.dataset.lid);
+      var starEl = el;
+      var onNow = isLiveLiked(el.dataset.lid);
+      starEl.classList.toggle('on', onNow);
+      starEl.setAttribute('aria-pressed', onNow ? 'true' : 'false');
+      starEl.textContent = onNow ? '★' : '☆';
+      var sN = Object.keys(state.statuses).length + Object.keys(state.liveLikes || {}).length;
+      var sB = $('statusBadge'); if (sB) { sB.hidden = !sN; sB.textContent = String(sN); }
+    }
+    else if (action === 'home-scan-tab') {
       state.homeScan = (el.dataset.val === 'parsed' || el.dataset.val === 'due') ? el.dataset.val : 'all';
       state.liveG.limit = LIVE_PAGE_SIZE;
       render();
@@ -3932,7 +4688,7 @@
     }
     else if (action === 'scan-filter-toggle') { state.scanFilterOpen = !state.scanFilterOpen; render(); }
     else if (action === 'home-legacy') { state.homeLegacy = true; render(); var hm1 = $('main'); if (hm1) hm1.scrollTop = 0; }
-    else if (action === 'home-scan') { state.homeLegacy = false; render(); var hm2 = $('main'); if (hm2) hm2.scrollTop = 0; }
+    else if (action === 'home-scan') { state.homeLegacy = false; state.homePartial = false; render(); var hm2 = $('main'); if (hm2) hm2.scrollTop = 0; }
     else if (action === 'open-live') { openLiveSheet(el.dataset.lid); }
     else if (action === 'live-like') {
       var llid = el.dataset.lid;
@@ -4058,6 +4814,7 @@
       var cpel = document.querySelector('#screen-home .pcard[data-pid="' + cpid + '"]');
       if (cpel && cpel.scrollIntoView) { try { cpel.scrollIntoView({ block: 'start' }); } catch (e3) { /* noop */ } }
     }
+    else if (action === 'ics-available') { exportAvailableIcs(); }
     else if (action === 'ics-saved') { exportSavedIcs(); }
     else if (action === 'ics-all') { exportAllIcs(); }
     else if (action === 'ics-one') { exportOneIcs(key); }
@@ -4191,9 +4948,9 @@
     if (!t.dataset.field) return;
     var f = t.dataset.field;
     if (f === 'age') state.profile.age = String(t.value).trim() === '' ? null : clampInt(t.value, 15, 80, state.profile.age == null ? 45 : state.profile.age);
-    else if (f === 'experience_years') state.profile.experience_years = String(t.value).trim() === '' ? 0 : clampInt(t.value, 0, 60, state.profile.experience_years);
-    else if (f === 'education') state.profile.education = EDUS.indexOf(t.value) !== -1 ? t.value : state.profile.education;
-    else if (f === 'region') state.profile.region = REGION_OPTIONS.indexOf(t.value) !== -1 ? t.value : state.profile.region;
+    else if (f === 'experience_years') state.profile.experience_years = String(t.value).trim() === '' ? null : clampInt(t.value, 0, 60, state.profile.experience_years == null ? 0 : state.profile.experience_years);
+    else if (f === 'education') state.profile.education = EDUS.indexOf(t.value) !== -1 ? t.value : '';
+    else if (f === 'region') state.profile.region = REGION_OPTIONS.indexOf(t.value) !== -1 ? t.value : '';
     markCustom();
     saveProfile();
     renderProfile();
