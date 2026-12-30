@@ -2429,7 +2429,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.8" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2460,7 +2460,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.8" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2478,7 +2478,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.8" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -5010,7 +5010,9 @@
     return ics;
   }
   function exportAvailableIcs() {
-    // v8.7.4 단일 저장 버튼 — 지금 조건으로 '지원 가능'한 공고 마감만 모아 캘린더(.ics)로 저장
+    // v8.7.4.9 — 실시간 모드(기본 홈)에서는 옛 43공고 스냅샷(UNITS)을 섞지 않는다.
+    //   실시간 판독(homeQualityPool) 중 지원 가능(PV_AVAIL) · 상시 아님 · 마감 전 공고만 .ics 에 담는다.
+    //   레거시 보기(state.homeLegacy)에서만 기존 43공고 스냅샷 저장 동작을 유지한다.
     if (!state.profileSet) { showToast('내 조건을 설정하면 지원 가능한 공고 마감을 한 번에 저장할 수 있어요'); return null; }
     var items = [], i;
     var pool = homeQualityPool();
@@ -5020,11 +5022,13 @@
       // v8.7.4.7 — 마감 날짜·시각이 지난 공고는 홈처럼 저장 대상에서도 제외
       if (v && v.status === PV_AVAIL && !liveIsRolling(j) && !liveDeadlinePast(j, nw)) items.push(icsItemForLive(j));
     }
-    for (i = 0; i < UNITS.length; i++) {
-      var rec = UNITS[i], u = rec.unit;
-      if (!isUnitShown(u) || isProUnit(u)) continue;
-      var vv = state.verdicts[u.key];
-      if (vv && verdictTone(vv.status) === 'avail') items.push(icsItemForUnit(rec));
+    if (state.homeLegacy) {
+      for (i = 0; i < UNITS.length; i++) {
+        var rec = UNITS[i], u = rec.unit;
+        if (!isUnitShown(u) || isProUnit(u)) continue;
+        var vv = state.verdicts[u.key];
+        if (vv && verdictTone(vv.status) === 'avail') items.push(icsItemForUnit(rec));
+      }
     }
     if (plannerSpOn()) {
       for (i = 0; i < SP_POSTINGS.length; i++) { var sp = SP_POSTINGS[i]; if (sp.deadline && naraIsMatch(sp)) items.push(icsItemForNara(sp)); }
