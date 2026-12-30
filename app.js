@@ -494,8 +494,23 @@
     }
     return out + cur;
   }
+  // v8.7.4.10 — 날짜 + 분(minute-of-day) → KST 벽시계 타임스탬프 YYYYMMDDTHHMMSS (자정 넘김은 날짜 증가로 처리)
+  function icsWallStamp(dateStr, minOfDay) {
+    var y = parseInt(dateStr.slice(0, 4), 10), mo = parseInt(dateStr.slice(5, 7), 10), da = parseInt(dateStr.slice(8, 10), 10);
+    var dt = new Date(Date.UTC(y, mo - 1, da, 0, 0, 0));
+    dt.setUTCMinutes(dt.getUTCMinutes() + minOfDay);
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return dt.getUTCFullYear() + p2(dt.getUTCMonth() + 1) + p2(dt.getUTCDate()) + 'T' + p2(dt.getUTCHours()) + p2(dt.getUTCMinutes()) + '00';
+  }
   function buildICS(items, dtstamp) {
     var stamp = dtstamp || (todayStr().replace(/-/g, '') + 'T000000Z');
+    var list = items || [];
+    // v8.7.4.10 — 마감 시각(HH:MM)이 있는 항목은 종일(VALUE=DATE) 대신 KST 시각 일정으로 내보낸다.
+    var hasTimed = false;
+    for (var ti = 0; ti < list.length; ti++) {
+      var t0 = list[ti] || {};
+      if (/^\d{2}:\d{2}$/.test(String(t0.time || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(t0.date || ''))) { hasTimed = true; break; }
+    }
     var lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -505,18 +520,44 @@
       'X-WR-CALNAME:NEXT JOB 마감일 (비공개 베타)',
       'X-WR-TIMEZONE:Asia/Seoul'
     ];
+    if (hasTimed) {
+      // Asia/Seoul 고정 +0900 (DST 없음) — iPhone·Google 캘린더가 TZID 시각을 정확히 해석하도록 최소 VTIMEZONE
+      lines.push('BEGIN:VTIMEZONE');
+      lines.push('TZID:Asia/Seoul');
+      lines.push('BEGIN:STANDARD');
+      lines.push('DTSTART:19700101T000000');
+      lines.push('TZOFFSETFROM:+0900');
+      lines.push('TZOFFSETTO:+0900');
+      lines.push('TZNAME:KST');
+      lines.push('END:STANDARD');
+      lines.push('END:VTIMEZONE');
+    }
     var count = 0;
-    for (var i = 0; i < (items || []).length; i++) {
-      var it = items[i] || {};
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
       var ds = String(it.date || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) continue;
       var d = ds.replace(/-/g, '');
       var next = addDaysStr(ds, 1).replace(/-/g, '');
+      var tm = String(it.time || '').match(/^(\d{2}):(\d{2})$/);
+      var timed = false, startMin = 0;
+      if (tm) {
+        var hh = parseInt(tm[1], 10), mi = parseInt(tm[2], 10);
+        if ((hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59) || (hh === 24 && mi === 0)) {
+          startMin = hh * 60 + mi;   // 24:00 → 다음 날 00:00
+          timed = true;
+        }
+      }
       lines.push('BEGIN:VEVENT');
       lines.push('UID:' + String(it.uid || ('evt-' + count + '-' + d)) + '@nextjob.beta');
       lines.push('DTSTAMP:' + stamp);
-      lines.push('DTSTART;VALUE=DATE:' + d);
-      lines.push('DTEND;VALUE=DATE:' + next);
+      if (timed) {
+        lines.push('DTSTART;TZID=Asia/Seoul:' + icsWallStamp(ds, startMin));
+        lines.push('DTEND;TZID=Asia/Seoul:' + icsWallStamp(ds, startMin + 30));   // 마감 시각 +30분 슬롯
+      } else {
+        lines.push('DTSTART;VALUE=DATE:' + d);
+        lines.push('DTEND;VALUE=DATE:' + next);
+      }
       lines.push('SUMMARY:' + icsEscape(it.title || 'NEXT JOB 마감'));
       if (it.description) lines.push('DESCRIPTION:' + icsEscape(it.description));
       if (it.url) lines.push('URL:' + String(it.url).replace(/[\r\n]/g, ''));
@@ -1015,7 +1056,21 @@
     var rxm = /(\d+)\s*개월\s*이상/g;
     while ((m = rxm.exec(s))) ys.push(parseInt(m[1], 10) / 12);
     if (!ys.length) return { r: 'need', why: '경력 요건 — 원문 확인' };
-    return { r: 'threshold', minY: Math.min.apply(null, ys) };
+    // v8.7.4.10 — 복수 경력 수치(AND 합성)에서 Math.min 을 쓰면 낮은 쪽만 보고 오판한다.
+    //   예) "실무경력 3년 이상 및 관리경력 1년 이상" → ys=[3,1] → Math.min=1년(1~2년도 통과 오판)
+    //   · 명시적 OR 나열(또는·이거나·혹은·중 하나·중 1·택 1)이고 AND 표현이 없을 때만 택1 최솟값 인정
+    //   · AND 표현(및·그리고·모두·동시에·각각·겸비)이거나 OR 표시 없는 복수 수치(예: "석사 1년 이상, 학사 3년 이상")는
+    //     어느 쪽이 필수인지 단정하지 않고 확인 필요로 둔다(보수적 — 거짓 PASS 금지).
+    if (ys.length >= 2) {
+      // '9급 및 9급상당' 같은 등급 병칭은 AND 합성이 아니다
+      var expAnd = /및|그리고|모두|동시에|각각|겸비/.test(s.replace(/\d+급\s*및\s*\d+급\s*상당/g, ' '));
+      // 택1 나열인지: '또는' 류가 수치 문턱과 이어져 있을 때만 OR 선택으로 본다.
+      //   ('공무원 또는 민간 경력 10년 이상 … 4년 이상' 처럼 명사 병렬의 '또는'은 택1로 보지 않는다)
+      var expOrAlt = /(?:또는|이거나|혹은|중\s*하나|중\s*1|택\s*1|택\s*하나)[^\u23ce]{0,8}?\d|이상[^\u23ce]{0,12}?(?:또는|이거나|혹은)|\d\s*(?:년|개월)[^\u23ce]{0,8}(?:또는|이거나|혹은)/.test(s);
+      if (expOrAlt && !expAnd) return { r: 'threshold', minY: Math.min.apply(null, ys) };
+      return { r: 'need', why: '복수 경력 요건 — 원문 확인' };
+    }
+    return { r: 'threshold', minY: ys[0] };
   }
   function pvExpItemResolved(text, profile) {
     var it = pvExpItem(text);
@@ -1068,16 +1123,96 @@
     s = cut || s;
     return s.length > 24 ? s.slice(0, 23).trim() + '…' : s;
   }
+  // v8.7.4.10 — 'A 및 B' · 'A와 B 모두' 처럼 명시적 AND 로 묶인 필수 자격 나열을 항목별로 쪼갠다(AND 표시가 없으면 null = 기존 택1 취급).
+  function pvLicAndParts(t) {
+    var s = String(t || '');
+    if (!/및|그리고|모두|동시에|각각|겸비|[+＋]/.test(s)) return null;
+    var parts = s.split(/\s*(?:및|그리고|동시에|각각|겸비|[+＋])\s*/).filter(function (x) { return !!x.trim(); });
+    if (parts.length < 2 && /(?:모두|둘\s*다)/.test(s)) {
+      // "간호사 면허와 정신건강간호사 자격 모두" · "A, B 모두 보유" — 꼬리 '모두/둘 다' 앞의 나열을 쪼갠다
+      parts = s.replace(/\s*(?:모두|둘\s*다)(?:\s*(?:소지|취득|보유|자격|면허)(?:자|증)?)?\s*$/, ' ')
+        .replace(/\s*(?:모두|둘\s*다)\s*/g, ' ')
+        .split(/\s*,\s*|\s*(?:와|과)\s+/).filter(function (x) { return !!x.trim(); });
+    }
+    if (parts.length < 2) return null;
+    return parts.map(function (x) { return String(x).replace(/\s*(?:모두|둘\s*다)\s*/g, ' ').replace(/^[\s,]+|[\s,]+$/g, ''); }).filter(Boolean);
+  }
+  // v8.7.4.10 — AND 합성 항목의 개별 조각 대조: 보유 명칭마다 pvLicenseHeld 로 먼저 보고,
+  //   보유 명칭이 더 긴 한글 단어의 꼬리로만 들어간 경우(예: '간호사' ⊂ '정신건강간호사')는 그 명칭으로는 불충족으로 본다.
+  function pvLicPartHeld(part, licenses) {
+    var list = licenses || [];
+    var txt = String(part || '').replace(/\s+/g, ' ');
+    for (var li = 0; li < list.length; li++) {
+      var h = String(list[li] || '');
+      if (!h.trim()) continue;
+      if (!pvLicenseHeld(part, [h])) continue;
+      var chars = Array.from(h.replace(/\s+/g, ''));
+      var pat = '';
+      for (var i = 0; i < chars.length; i++) pat += (i ? '\\s*' : '') + chars[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var re = new RegExp(pat, 'g'), m, found = false, okAny = false;
+      while ((m = re.exec(txt))) {
+        found = true;
+        var prev = m.index > 0 ? txt.charAt(m.index - 1) : '';
+        if (!/[가-힣]/.test(prev)) { okAny = true; break; }
+      }
+      if (!found || okAny) return h;   // 급수·기술사 계열 등 특수 규칙 일치거나 독립 단어 일치 → 인정
+    }
+    return '';
+  }
+  // 한 항목 판정 반환: { r:'ok'|'any'|'fail'|'need'|'miss', matched? }
+  function pvLicItemCheck(t, licenses) {
+    var s = String(t || '');
+    if (/자격\s*제한\s*(?:이\s*)?없|자격증?\s*무관|면허\s*제한\s*없/.test(s)) return { r: 'any' };
+    if (pvTextTrunc(s)) return { r: 'need' };
+    var parts = pvLicAndParts(s);
+    if (parts) {
+      // AND 합성 — 한쪽만 일치해도 ok 로 통과시키면 오판(예: '정보처리기사 및 SQLD 보유' 에 정보처리기사만 보유)
+      var hits = 0, firstHit = '', miss = [], k;
+      for (k = 0; k < parts.length; k++) {
+        var hp = pvLicPartHeld(parts[k], licenses);
+        if (hp) { hits++; if (!firstHit) firstHit = hp; } else miss.push(parts[k]);
+      }
+      if (/또는|이거나|혹은|중\s*1|중\s*하나|택\s*1|택\s*하나|\s\/\s/.test(s)) {
+        // '및' 과 '또는' 이 섞인 항목 — 어느 쪽이 필수인지 단정하지 않는다
+        return hits === parts.length ? { r: 'ok', matched: firstHit } : { r: 'need' };
+      }
+      if (hits === parts.length) return { r: 'ok', matched: firstHit };
+      if (hits > 0) {
+        // 일부만 보유 — 빠진 쪽이 자격 명칭으로 읽히면 명확한 미보유, 문구가 섞였으면(예: '운전가능자') 확인 필요
+        var licLike = /면허|자격|자격증|기사|기능사|산업기사|기술사|기능장|소지|보유|취득|[A-Z]{2,}/;
+        var allLic = true;
+        for (k = 0; k < miss.length; k++) if (!licLike.test(miss[k])) { allLic = false; break; }
+        return { r: allLic ? 'fail' : 'need' };
+      }
+      return { r: 'miss' };
+    }
+    var hit = pvLicenseHeld(s, licenses);
+    if (hit) return { r: 'ok', matched: hit };
+    return { r: 'miss' };
+  }
   function pvLicItemsResult(items, profile, units) {
-    var anyNeed = null, fail = null, trunc = false;
+    var oks = [], miss = [], needWhy = '', trunc = false;
     for (var i = 0; i < items.length; i++) {
       var t = items[i];
-      if (/자격\s*제한\s*(?:이\s*)?없|자격증?\s*무관|면허\s*제한\s*없/.test(t)) return { r: 'ok', any: true, label: '자격 제한 없음' };
-      var hit = pvLicenseHeld(t, profile.licenses);
-      if (hit) return { r: 'ok', matched: hit, label: hit + ' 보유' };
+      var c = pvLicItemCheck(t, profile.licenses || []);
+      if (c.r === 'any') return { r: 'ok', any: true, label: '자격 제한 없음' };
+      if (c.r === 'ok') oks.push(c.matched || '');
+      else if (c.r === 'need') { if (!needWhy) needWhy = '복수 필수 자격 요건 — 원문 확인'; }
+      else miss.push(t);
       if (pvTextTrunc(t)) trunc = true;
     }
+    // v8.7.4.10 — 여러 항목 중 첫 항목만 일치해도 ok 로 반환하던 오판 수정:
+    //   · 모든 항목 충족 = ok
+    //   · 일부만 충족 = 직무별(단위별) 택1 구조(units >= items.length)일 때만 ok,
+    //     아니면 단정하지 않고 확인 필요(per-unit 메시지 또는 복수 자격 요건 확인)
+    if (oks.length && !miss.length && !needWhy) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
+    if (oks.length) {
+      if (units && units >= items.length) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
+      if (units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
+      return { r: 'need', why: '복수 자격 요건 중 일부만 일치 — 원문 확인' };
+    }
     if (trunc) return { r: 'need', why: '자격 요건 일부만 확인 — 원문 확인' };
+    if (needWhy) return { r: 'need', why: needWhy };
     if (units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
     // fallback: 직무별이 아니면 첫 항목 라벨로 미보유 사유
     return { r: 'fail', label: pvLicLabel(items[0]) };
@@ -1741,7 +1876,7 @@
     parsedRecordUnclean: parsedRecordUnclean, parsedFieldTier: parsedFieldTier, parsedFieldNote: parsedFieldNote,
     parsedConfirmedCount: parsedConfirmedCount, parsedQualityPass: parsedQualityPass,
     pvDigestReq: pvDigestReq, pvRecordReq: pvRecordReq, pvVerdict: pvVerdict, pvFactLine: pvFactLine,
-    pvEduItem: pvEduItem, pvExpItemResolved: pvExpItemResolved, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
+    pvEduItem: pvEduItem, pvExpItem: pvExpItem, pvExpItemResolved: pvExpItemResolved, pvLicItemsResult: pvLicItemsResult, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig
@@ -2429,7 +2564,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2460,7 +2595,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2478,7 +2613,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.9" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -4994,9 +5129,21 @@
   }
   function icsItemForLive(j) {
     var emp = liveEmpOf(j);
+    var raw = String(j.deadline || '');
+    // v8.7.4.10 — 마감 시각(HH:MM) 보존: deadline 문자열에 시각이 있으면 우선(예: '2027-01-06 13:00', '2027-01-06T13:00:00'),
+    //   없으면 판독 다이제스트의 마감 시각(liveDeadlineTime · 예: '18:00'). 00:00 은 자리표시자로 보고 버린다(종일 일정 유지).
+    var tm = raw.match(/[ T](\d{1,2}):(\d{2})(?::\d{2})?/);
+    var time = tm ? (('0' + tm[1]).slice(-2) + ':' + tm[2]) : '';
+    if (!time) {
+      var dt = String(liveDeadlineTime(j) || '');
+      var dm = dt.match(/^(\d{1,2}):(\d{2})/);
+      if (dm) time = ('0' + dm[1]).slice(-2) + ':' + dm[2];
+    }
+    if (time === '00:00') time = '';
     return {
       uid: 'nextjob-live-' + String(j.id).replace(/[^A-Za-z0-9]/g, '-'),
-      date: String(j.deadline || '').slice(0, 10),
+      date: raw.slice(0, 10),
+      time: time,
       title: '[NEXT JOB] ' + (j.org || '') + ' — ' + (j.title || '') + ' 마감',
       description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (emp.text ? ' · ' + emp.text : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 매일 아침 수집 공식 목록(공고 목록 · 원문 확인)',
       url: j.url
