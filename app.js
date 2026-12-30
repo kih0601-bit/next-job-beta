@@ -97,6 +97,31 @@
   var EDU_ORDER = ['학력무관', '초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var EDUS = ['초졸', '중졸', '고졸', '전문대졸', '대졸', '석사', '박사'];
   var REGION_OPTIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
+  // v8.7.4.11 — 희망지역 복수 선택(전남·광주 분리 포함 17개 시·도 전부 독립 선택지).
+  //   저장 정본은 profile.regions 배열 · 기존 단일 문자열 profile.region 은 '첫 번째 지역'(하위 호환 · 온보딩/프리셋/구버전 localStorage).
+  function sanitizeRegionList(arr) {
+    var out = [];
+    if (!Array.isArray(arr)) return out;
+    for (var i = 0; i < arr.length; i++) {
+      var r = String(arr[i] == null ? '' : arr[i]).trim();
+      if (REGION_OPTIONS.indexOf(r) !== -1 && out.indexOf(r) === -1) out.push(r);
+    }
+    return out;
+  }
+  function profileRegions(p) {
+    if (!p) return [];
+    var list = sanitizeRegionList(p.regions);
+    if (list.length) return list;
+    // 구버전 저장값(단일 문자열 region) → 배열 1개로 이월
+    if (p.region && REGION_OPTIONS.indexOf(p.region) !== -1) return [p.region];
+    return [];
+  }
+  function profileRegionLabel(p) {
+    if (!p) return '지역 미입력';
+    if (p.region_flexible) return '지역 무관';
+    var rs = profileRegions(p);
+    return rs.length ? rs.join('·') : '지역 미입력';
+  }
   var EMP_FAMILIES = ['정규직', '무기계약직', '공무직', '기간제', '계약직', '인턴', '전공의'];
   var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   // 온보딩(v8.1) — 초간단 1장에서 고른 값으로 내 조건 탭과 같은 profile을 만든다.
@@ -107,14 +132,18 @@
   var ONBOARDING_EMPLOYMENT = ['정규직', '무기계약직', '공무직'];
   function onboardingProfile(sel, base) {
     sel = sel || {}; base = base || {};
-    var regionAll = sel.region === ONBOARDING_REGION_ALL;
-    var region = regionAll ? '서울' : sel.region;
+    // v8.7.4.11 — 희망지역 복수 선택(sel.regions 배열) + 구버전 sel.region(단일 문자열 · ALL) 함께 지원
+    var regionAll = sel.all === true || sel.region === ONBOARDING_REGION_ALL;
+    var regs = regionAll ? [] : sanitizeRegionList(sel.regions);
+    if (!regionAll && !regs.length && sel.region && REGION_OPTIONS.indexOf(sel.region) !== -1) regs = [sel.region];
+    var region = regionAll ? '서울' : (regs[0] || '서울');
     return {
       presetId: 'custom',
       age: null,                                          // 나이는 묻지 않음 → 연령·정년 제한 미확인(내 조건에서 입력)
       gender: base.gender === '여성' ? '여성' : '남성',     // 137개 표시 단위 전부 성별 무관 → 판정 영향 0
       education: EDUS.indexOf(sel.education) !== -1 ? sel.education : (base.education || '대졸'),
       region: REGION_OPTIONS.indexOf(region) !== -1 ? region : '서울',
+      regions: regs,
       region_flexible: regionAll,
       employment_allowed: ONBOARDING_EMPLOYMENT.slice(),
       licenses: sel.none ? [] : (sel.certs || []).filter(function (x) { return typeof x === 'string' && x; }),
@@ -126,8 +155,11 @@
   }
   function onboardingReady(sel) {
     sel = sel || {};
-    if (!sel.region || EDUS.indexOf(sel.education) === -1) return false;
-    if (sel.region !== ONBOARDING_REGION_ALL && REGION_OPTIONS.indexOf(sel.region) === -1) return false;
+    var regs = sanitizeRegionList(sel.regions);
+    var all = sel.all === true || sel.region === ONBOARDING_REGION_ALL;
+    var legacyOne = sel.region && sel.region !== ONBOARDING_REGION_ALL && REGION_OPTIONS.indexOf(sel.region) !== -1;
+    if (!all && !regs.length && !legacyOne) return false;
+    if (EDUS.indexOf(sel.education) === -1) return false;
     return sel.none === true || (sel.certs || []).length > 0;
   }
 
@@ -246,11 +278,11 @@
     var regs = region.map(String);
     var nationwide = regs.some(function (r) { return r.indexOf('전국') !== -1 || r.indexOf('재택') !== -1 || r.indexOf('원격') !== -1; });
     if (!nationwide) {
-      var home = profile.region;
+      var homes = profileRegions(profile);
       var flexible = !!profile.region_flexible;
-      var matched = flexible || (!!home && regs.some(function (r) { return r.indexOf(home) !== -1; }));
+      var matched = flexible || (homes.length > 0 && regs.some(function (r) { return homes.some(function (h) { return r.indexOf(h) !== -1; }); }));
       if (!matched) {
-        return _res(REJECT, 'R4: 근무지 ' + '[' + regs.map(function (r) { return "'" + r + "'"; }).join(', ') + '] — 희망지역(' + home + ') 아님', ['R4']);
+        return _res(REJECT, 'R4: 근무지 ' + '[' + regs.map(function (r) { return "'" + r + "'"; }).join(', ') + '] — 희망지역(' + (homes.join('·') || '미입력') + ') 아님', ['R4']);
       }
     }
 
@@ -592,7 +624,7 @@
       }
     }
     if (ctx.verdict) L.push('화면 판정: ' + ctx.verdict.status + ' — ' + ctx.verdict.reason);
-    if (ctx.status) L.push('저장 상태: ' + (ctx.status === 'saved' ? '관심 저장' : ctx.status === 'applied' ? '지원함' : '없음'));
+    if (ctx.status) L.push('저장 상태: ' + (ctx.status === 'saved' ? '관심 저장' : ctx.status === 'applied' ? '지원 공고' : '없음'));
     L.push('이상한 점 메모: ' + (ctx.memo && String(ctx.memo).trim() ? String(ctx.memo).trim() : '(비어 있음)'));
     return L.join('\n');
   }
@@ -1226,9 +1258,9 @@
     if (/전\s*지역|전국|16개\s*시/.test(s) && !/최초\s*근무지/.test(s)) return { r: 'ok', label: '전국' };
     var provs = pvProvsIn(s);
     if (!provs.length) return { r: 'need', why: '근무지 확인 필요' };
-    var my = profile.region;
-    if (!my) return { r: 'need', why: '지역 미입력' };
-    if (provs.indexOf(my) !== -1) return { r: 'ok', label: provs.join('·') };
+    var mine = profileRegions(profile);
+    if (!mine.length) return { r: 'need', why: '지역 미입력' };
+    for (var hi = 0; hi < mine.length; hi++) if (provs.indexOf(mine[hi]) !== -1) return { r: 'ok', label: provs.join('·') };
     if (pvTextTrunc(s)) return { r: 'need', why: '근무지 확인 필요' };
     return { r: 'fail', label: '지역 불일치 — ' + provs.join('·') + ' 근무' };
   }
@@ -1237,7 +1269,7 @@
     if (key === '학력') return profile.education || '미입력';
     if (key === '경력') return (profile.experience_years == null || profile.experience_years === '') ? '미입력' : (profile.experience_years + '년');
     if (key === '필수 자격증') return (profile.licenses || []).join(', ') || '보유 없음';
-    if (key === '지역') return profile.region_flexible ? '지역 무관' : (profile.region || '미입력');
+    if (key === '지역') return profileRegionLabel(profile);
     if (key === '성별') return profile.gender || '미입력';
     if (key === '연령') return profile.age == null ? '미입력' : (profile.age + '세');
     return '';
@@ -1608,7 +1640,7 @@
       if (track === 'license_fact') { if (rule !== 'all' && j.rule !== rule) continue; if (cats.length && cats.indexOf(licenseCatOf(j)) === -1) continue; }
       else if (track === 'general') { if (j.rule !== 'default') continue; if (rule !== 'all' && rule !== 'default') continue; }   // 일반 트랙은 일반 공고만
       if (src !== 'all' && j.src !== src) continue;
-      if (reg !== 'all' && j.reg !== reg) continue;
+      if (reg !== 'all' && liveRegList(j).indexOf(reg) === -1) continue;
       if (q) {
         var hay = licNorm([j.title, j.org, j.cat, j.job].join(' '));
         if (hay.indexOf(q) === -1) continue;
@@ -1655,6 +1687,48 @@
       c[k] = (c[k] || 0) + 1;
     }
     return c;
+  }
+  // v8.7.4.11 — '전남광주' 통합 표기 분리(전남 / 광주 독립 선택지)
+  //   · 원천 API 지역이 합쳐진 표기('전남광주')면 기관·제목·직무·구분의 지역 단서로 한쪽을 고른다.
+  //   · 단서가 없으면 둘 다 해당으로 본다(['전남','광주']) — 필터는 어느 쪽을 골라도 보이고, 양쪽 건수에 포함된다(추정없는 표기).
+  function liveRegList(j) {
+    var r = String((j && j.reg) || '');
+    if (!r) return [];
+    if (r !== '전남광주') return [r];
+    var s = [j.org, j.title, j.job, j.cat].join(' ').replace(/전남광주통합특별시/g, ' ').replace(/전남광주/g, ' ');
+    if (/순천|여수|목포|나주|광양|담양|곡성|구례|고흥|보성|화순|장흥|강진|해남|영암|무안|함평|영광|장성|완도|진도|신안|백암|다도해/.test(s)) return ['전남'];
+    if (/광주|조선대|전남대학교|전남대병원|광주과학기술원|GIST/.test(s)) return ['광주'];
+    if (/전남|전라남도/.test(s)) return ['전남'];
+    return ['전남', '광주'];
+  }
+  function liveRegOf(j) {
+    var l = liveRegList(j);
+    return l.length ? l.join('·') : '—';
+  }
+  function liveRegCounts(jobs) {
+    var c = {};
+    for (var i = 0; i < (jobs || []).length; i++) {
+      var l = liveRegList(jobs[i]);
+      for (var k = 0; k < l.length; k++) c[l[k]] = (c[l[k]] || 0) + 1;
+    }
+    return c;
+  }
+  // v8.7.4.11 — '부분 추출 N건' 단일 계산식: 판독 있음 + 품질 컷 미만(확인됨 4/9↓) + general + 마감 전.
+  //   홈 링크 라벨과 부분 추출 목록 헤더가 반드시 같은 이 함수 결과를 쓴다(숙자 불일치 0).
+  function homePartialCount(jobs, digest, now) {
+    var n = 0;
+    var nw = now || kstNow();
+    var dm = digest || {};
+    for (var i = 0; i < (jobs || []).length; i++) {
+      var j = jobs[i]; if (!j) continue;
+      if (j.track && j.track !== 'general') continue;
+      var d = dm[j.id];
+      if (!d) continue;
+      if ((d[PV_DI.OK] | 0) >= QUALITY_CUT_MIN) continue;
+      if (liveDeadlinePast(j, nw, dm)) continue;
+      n++;
+    }
+    return n;
   }
 
   // =====================================================================
@@ -1848,6 +1922,8 @@
     specupLivePool: specupLivePool, specupLiveCompute: specupLiveCompute,
     LICENSE_GUARD_MESSAGE: LICENSE_GUARD_MESSAGE, EDU_ORDER: EDU_ORDER, EDUS: EDUS,
     REGION_OPTIONS: REGION_OPTIONS, EMP_FAMILIES: EMP_FAMILIES,
+    sanitizeRegionList: sanitizeRegionList, profileRegions: profileRegions, profileRegionLabel: profileRegionLabel,
+    liveRegList: liveRegList, liveRegOf: liveRegOf, liveRegCounts: liveRegCounts, homePartialCount: homePartialCount,
     verdictTone: verdictTone, verdictShort: verdictShort,
     eduRank: eduRank, licNorm: licNorm, licenseMatch: licenseMatch, judgeUnit: judgeUnit,
     cleanLicenseLabel: cleanLicenseLabel, easyReason: easyReason, easyShortLabel: easyShortLabel, easySummaryHtml: easySummaryHtml,
@@ -2002,7 +2078,8 @@
     PRO_LICENSE: 'njbeta.showProLicense.v1',   // v8.2 전문면허직 포함(43공고 판정 피드 — v8.7.2부터 '면허직 포함' 토글에 묶임)
     LICENSE_FACT: 'njbeta.showLicenseFact.v1', // v8.6 교사·면허직 포함 — v8.7.2부터 내 조건 맨 위 '면허직 포함' 통합 토글
     LICENSE_CATS: 'njbeta.licenseCats.v1',     // v8.7.2 면허직 직렬 선택(다중 · 빈 배열 = 전체)
-    LIVE_LIKE: 'njbeta.live.like.v1'           // v8.7.3 실시간 공고 ☆ 관심(플래너 · 내 공고 연동)
+    LIVE_LIKE: 'njbeta.live.like.v1',          // v8.7.3 실시간 공고 ☆ 관심(플래너 · 내 공고 연동)
+    LIVE_APPLIED: 'njbeta.live.applied.v1'     // v8.7.4.11 실시간 공고 ✓ 지원(관심↔지원 이동)
   };
   function loadLiveLikes() {
     try {
@@ -2017,6 +2094,42 @@
   }
   function saveLiveLikes() { lsSet(LS.LIVE_LIKE, JSON.stringify(state.liveLikes || {})); }
   function isLiveLiked(id) { return !!(state.liveLikes && state.liveLikes[id]); }
+  // v8.7.4.11 — 실시간 공고 '지원' 상태(내 공고 관심↔지원 이동 · 한 공고는 관심 또는 지원 중 하나)
+  function loadLiveApplied() {
+    try {
+      var raw = lsGet(LS.LIVE_APPLIED);
+      if (!raw) return {};
+      var o = JSON.parse(raw), out = {};
+      if (o && typeof o === 'object' && !Array.isArray(o)) {
+        for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k) && o[k]) out[k] = String(o[k]);
+      }
+      return out;
+    } catch (e) { return {}; }
+  }
+  function saveLiveApplied() { lsSet(LS.LIVE_APPLIED, JSON.stringify(state.liveApplied || {})); }
+  function isLiveApplied(id) { return !!(state.liveApplied && state.liveApplied[id]); }
+  function liveMarkOf(id) { return isLiveApplied(id) ? 'applied' : (isLiveLiked(id) ? 'saved' : null); }
+  function liveMarkedCount() {
+    var n = 0, id;
+    for (id in (state.liveLikes || {})) if (Object.prototype.hasOwnProperty.call(state.liveLikes, id) && state.liveLikes[id]) n++;
+    for (id in (state.liveApplied || {})) if (Object.prototype.hasOwnProperty.call(state.liveApplied, id) && state.liveApplied[id] && !isLiveLiked(id)) n++;
+    return n;
+  }
+  // 실시간 공고 상태 지정: 'saved'(관심) | 'applied'(지원) | null(해제). 한 상태만 유지하고 둘 다 저장한다.
+  function setLiveMark(id, mark) {
+    if (!id || !LIVE_BY_ID[id]) return;
+    if (mark === 'applied') {
+      delete state.liveLikes[id];
+      state.liveApplied[id] = new Date().toISOString();
+    } else if (mark === 'saved') {
+      delete state.liveApplied[id];
+      state.liveLikes[id] = new Date().toISOString();
+    } else {
+      delete state.liveApplied[id];
+      delete state.liveLikes[id];
+    }
+    saveLiveLikes(); saveLiveApplied();
+  }
   function loadLicenseCats() {
     try {
       var raw = lsGet(LS.LICENSE_CATS);
@@ -2033,10 +2146,12 @@
   function ssSet(k, v) { try { global.sessionStorage.setItem(k, v); } catch (e) { /* noop */ } }
 
   function profileFromPreset(p) {
+    var regs = sanitizeRegionList(p.regions);
+    if (!p.region_flexible && !regs.length && p.region && REGION_OPTIONS.indexOf(p.region) !== -1) regs = [p.region];
     return {
       presetId: p.id,
       age: p.age, gender: p.gender, education: p.education,
-      region: p.region, region_flexible: !!p.region_flexible,
+      region: p.region, regions: regs, region_flexible: !!p.region_flexible,
       employment_allowed: (p.employment_allowed || []).slice(),
       licenses: (p.licenses || []).slice(),
       experience_years: p.experience_years || 0,
@@ -2047,7 +2162,7 @@
   // v8.7.4 — 첫 접속 '빈 상태' 내 조건: 예시 값 자동 채움 금지(내 정보 오인 방지).
   function emptyProfile() {
     return {
-      presetId: 'none', age: null, gender: null, education: '', region: '', region_flexible: false,
+      presetId: 'none', age: null, gender: null, education: '', region: '', regions: [], region_flexible: false,
       employment_allowed: [], licenses: [], experience_years: null,
       disability: '없음', veteran: '없음', major: ''
     };
@@ -2062,13 +2177,17 @@
   function presetTitle(pr) { return pr.label || (pr.id + ' 예시'); }
   function sanitizeProfile(p) {
     // v8.7.4 — 빈 칸을 예시(P4) 값으로 채우지 않는다(빈 상태 시작 · 입력한 값만 저장).
+    // v8.7.4.11 — regions 배열(정본) · 구버전 단일 문자열 region → 배열로 이월(마이그레이션) · region 은 첫 지역로 유지.
     if (!p || typeof p !== 'object') return emptyProfile();
+    var regs = sanitizeRegionList(p.regions);
+    if (!regs.length && p.region && REGION_OPTIONS.indexOf(p.region) !== -1) regs = [p.region];
     var out = {
       presetId: typeof p.presetId === 'string' ? p.presetId : 'custom',
       age: (p.age === null || p.age === undefined || p.age === '') ? null : clampInt(p.age, 15, 80, null),
       gender: (p.gender === '여성' || p.gender === '남성') ? p.gender : null,
       education: EDUS.indexOf(p.education) !== -1 ? p.education : '',
-      region: REGION_OPTIONS.indexOf(p.region) !== -1 ? p.region : '',
+      region: regs.length ? regs[0] : '',
+      regions: regs,
       region_flexible: !!p.region_flexible,
       employment_allowed: Array.isArray(p.employment_allowed) ? p.employment_allowed.filter(function (x) { return EMP_FAMILIES.indexOf(x) !== -1; }) : [],
       licenses: Array.isArray(p.licenses) ? p.licenses.filter(function (x) { return typeof x === 'string' && x; }) : [],
@@ -2135,6 +2254,7 @@
     scanFilterOpen: false,        // 출처·지역·마감 필터 접힘 패널
     tipOpen: null,                // 내 조건 ? 말풍선 열림('lic' | 'preset' | null)
     liveLikes: loadLiveLikes(),   // v8.7.3 실시간 공고 ☆ 관심
+    liveApplied: loadLiveApplied(),   // v8.7.4.11 실시간 공고 ✓ 지원
     naraView: 'match',            // 'match' = 자격증 키워드 일치만 | 'all' = 교육청·학교 공고 50건 전체
     naraLevel: 'all',
     naraJob: 'all',
@@ -2163,7 +2283,8 @@
     certQuery: '',
     openSpecup: {},   // 스펙업 추천 '열리는 공고 보기' 펼침 상태
     feedback: null,     // { key: unitKey|null, memo: string, screenLabel: string }
-    infoOpen: false
+    infoOpen: false,
+    statusFocus: 'all'  // v8.7.4.11 — 내 공고 상단 탭: 'all' | 'saved'(관심) | 'applied'(지원) | 'past'(마감)
   };
 
   function recomputeVerdicts() {
@@ -2201,12 +2322,12 @@
   function profileSummary(p) {
     var emp = (p.employment_allowed || []).join('/') || '없음';
     var lic = (p.licenses || []).join(', ') || '없음';
-    var reg = p.region_flexible ? '지역 무관' : (p.region || '지역 미입력');
+    var reg = profileRegionLabel(p);
     return ageLabel(p) + ' ' + (p.gender || '성별 미입력') + ' · ' + (p.education || '학력 미입력') + ' · ' + reg + ' · 경력 ' + (p.experience_years == null ? '미입력' : p.experience_years + '년') + ' · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
       + (p.disability === '있음' ? ' · 장애 있음' : '') + (p.veteran === '취업지원대상자' ? ' · 취업지원대상자' : '');
   }
   function profileSummaryShort(p) {
-    var reg = p.region_flexible ? '지역 무관' : (p.region || '지역 미입력');
+    var reg = profileRegionLabel(p);
     return ageLabel(p) + ' ' + (p.gender || '성별 미입력') + ' · ' + reg + ' · ' + ((p.employment_allowed || []).join('/') || '고용형태 없음');
   }
 
@@ -2564,7 +2685,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2595,7 +2716,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2613,7 +2734,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.10" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2659,11 +2780,12 @@
   }
   function liveBannerText(shortMode) {
     // 토글 OFF: license_fact(611)는 숫자·문구까지 노출하지 않는다.
+    // v8.7.4.11 — 내부 운영 문구('아침 수집' 류) 제거 — 건수·스냅샷만 보여준다.
     if (state.showLicenseFact) {
-      return '매일 아침 수집 <b>' + fmtNum(LIVE_N.total) + '건</b> · 일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' · ' + esc(LIVE_N.snapshot);
+      return '<b>' + fmtNum(LIVE_N.total) + '건</b> · 일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ' · ' + esc(LIVE_N.snapshot);
     }
-    if (shortMode) return '매일 아침 수집 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
-    return '매일 아침 수집 공고 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
+    if (shortMode) return '<b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
+    return '공고 <b>' + fmtNum(LIVE_N.general) + '건</b> · ' + esc(LIVE_N.snapshot);
   }
   function renderLiveBanner(shortMode) {
     return '<div class="live-banner' + (state.showLicenseFact ? ' on' : '') + (shortMode ? ' inline' : '') + '" id="liveBanner">' + liveBannerText(shortMode) + '</div>';
@@ -2727,7 +2849,7 @@
     h.push('<div class="lc-top"><span class="lc-org">' + esc(j.org || '기관 미상') + '</span><span class="lc-badges">' + liveCardBadgesHtml(j, today, isParsed) + '</span></div>');
     h.push('<h3 class="lc-title">' + esc(j.title || '(제목 없음)') + '</h3>');
     h.push('<div class="lc-line3">');
-    h.push('<span class="l3-reg">' + esc(j.reg || '—') + '</span><span class="sep">·</span><span class="l3-emp"' + (emp.inferred ? ' title="' + esc(EMP_INFER_BASIS) + ' 추정 — 원문 확인"' : '') + '>' + esc(emp.text || '—') + '</span><span class="sep">·</span>');
+    h.push('<span class="l3-reg">' + esc(liveRegOf(j)) + '</span><span class="sep">·</span><span class="l3-emp"' + (emp.inferred ? ' title="' + esc(EMP_INFER_BASIS) + ' 추정 — 원문 확인"' : '') + '>' + esc(emp.text || '—') + '</span><span class="sep">·</span>');
     h.push('<span class="l3-dl">' + (dd.rolling ? '상시 모집' : '마감 ' + esc(shortDateKo(j.deadline))) + '</span> <span class="dd' + (due ? ' due' : '') + '">' + esc(dd.label) + '</span>');
     if (pay) h.push('<span class="pay">' + esc(pay) + '</span>');
     h.push('</div></article>');
@@ -2781,7 +2903,7 @@
     var pool = liveTrackPool(track);
     var idp = track === 'license' ? 'L' : 'G';
     var srcCount = liveCountBy(pool, function (j) { return j.src; });
-    var regCount = liveCountBy(pool, function (j) { return j.reg; });
+    var regCount = liveRegCounts(pool);
     var h = [];
     h.push('<div class="live-filters" id="liveFilters' + idp + '">');
     h.push('<div class="lf-top"><input class="lf-q" id="live' + idp + 'Q" type="search" autocomplete="off" placeholder="공고명·기관 검색" value="' + esc(st.q) + '" data-live-input="' + track + '" aria-label="공고 검색"></div>');
@@ -2807,7 +2929,7 @@
     var st = state.liveG;
     var pool = LIVE_GENERAL;
     var srcCount = liveCountBy(pool, function (j) { return j.src; });
-    var regCount = liveCountBy(pool, function (j) { return j.reg; });
+    var regCount = liveRegCounts(pool);
     var regs = Object.keys(regCount).sort(function (a, b) { return (regCount[b] - regCount[a]) || (a < b ? -1 : a > b ? 1 : 0); });
     var h = [];
     h.push('<div class="live-filters scan-filters" id="liveFiltersG">');
@@ -2834,7 +2956,8 @@
   function pvProfileSig() {
     var p = state.profile || {};
     // v8.7.4.7 — 허용 고용형태 · 장애 · 보훈도 시그니처에 포함(토글 시 _pvCache 즉시 무효화)
-    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, p.region_flexible, p.employment_allowed, p.experience_years, p.licenses, p.major, p.disability, p.veteran]);
+    // v8.7.4.11 — 희망지역 복수(regions) 포함
+    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, profileRegions(p), p.region_flexible, p.employment_allowed, p.experience_years, p.licenses, p.major, p.disability, p.veteran]);
   }
   function liveVerdictOf(id) {
     if (!state.profileSet) return null;
@@ -2905,7 +3028,7 @@
       var j = pool[i];
       if (liveDeadlinePast(j, nw)) continue;   // v8.7.4.7 — 마감 날짜·시각이 지난 공고(지난 날짜 포함)는 기본 목록에서 숨김
       if (st.src !== 'all' && j.src !== st.src) continue;
-      if (st.reg !== 'all' && j.reg !== st.reg) continue;
+      if (st.reg !== 'all' && liveRegList(j).indexOf(st.reg) === -1) continue;
       if (q && licNorm([j.title, j.org, j.cat, j.job].join(' ')).indexOf(q) === -1) continue;
       if (st.dday !== 'all') {
         var dd = liveDday(j, today);
@@ -2973,7 +3096,7 @@
     h.push('<div class="facts">'
       + '<div class="fact"><span class="fk">채용</span><span class="fv">' + esc(d[PV_DI.COUNT] || '—') + '</span></div>'
       + '<div class="fact"><span class="fk">급여</span><span class="fv">' + esc(d[PV_DI.PAYCARD] || '—') + '</span></div>'
-      + '<div class="fact"><span class="fk">지역</span><span class="fv">' + esc(d[PV_DI.REG_SHORT] || (j.reg || '—')) + '</span></div>'
+      + '<div class="fact"><span class="fk">지역</span><span class="fv">' + esc(d[PV_DI.REG_SHORT] || liveRegOf(j)) + '</span></div>'
       + '<div class="fact"><span class="fk">근무</span><span class="fv">' + esc(d[PV_DI.HOURS] || '—') + '</span></div>'
       + '</div>');
     if (v && v.status !== PV_AVAIL && v.minis && v.minis.length) {
@@ -3019,7 +3142,7 @@
     var total = filtered.length;
     var shown = filtered.slice(0, st.limit);
     var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
-    var partialN = homePartialPool().length;
+    var partialN = homePartialCount(LIVE_GENERAL, LIVE_PARSED_DIGEST, now);
     var qualityN = homeQualityPool().length;
     var today = todayStr();
     var h = [];
@@ -3070,13 +3193,13 @@
     var h = [];
     if (state.homePartial) {
       h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="부분 추출 공고">');
-      h.push('<div class="partial-head"><button type="button" class="link-btn" data-action="home-partial-back">‹ 홈으로</button><b>부분 추출 ' + homePartialPool().length + '건</b></div>');
+      h.push('<div class="partial-head"><button type="button" class="link-btn" data-action="home-partial-back">‹ 홈으로</button><b>부분 추출 ' + homeFilteredJobs(false, now).length + '건</b></div>');
       h.push('<p class="partial-note">첨부 공고문에서 확인된 항목이 4/9 이하인 공고예요. 기본 목록에는 넣지 않고 여기서만 보여 드려요 — 요건은 원문에서 직접 확인해 주세요.</p>');
       h.push('<div id="liveGListWrap">' + homeListWrapHtml(now) + '</div>');
       h.push('</section>');
       return h.join('');
     }
-    h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="매일 아침 수집 공고 판정 카드">');
+    h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="공고 판정 카드">');
     h.push('<div class="search-row">');
     h.push('<div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>'
       + '<input class="scan-q" id="liveGQ" type="search" autocomplete="off" placeholder="공고명 · 기관 검색" value="' + esc(st.q) + '" data-live-input="general" aria-label="공고 검색">'
@@ -3086,10 +3209,9 @@
     h.push('<button type="button" class="cond-btn" data-action="goto-profile" aria-label="내 조건 설정으로 이동">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.4"/><circle cx="8" cy="17" r="2.4"/></svg>내 조건</button>');
     h.push('</div>');
-    // ① 상시 차별점 1줄 + 정직 표기(매일 아침 수집)
+    // ① 상시 차별점 1줄(v8.7.4.11 — 내부 문구 삭제 · 문구 변경)
     h.push('<div class="intro-line"><span class="intro-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg></span>'
-      + '<span class="intro-tx">첨부 공고문까지 읽고, <b>내 조건과 바로 대조해요</b></span>'
-      + '<span class="collect-pill"><i></i>매일 아침 수집</span></div>');
+      + '<span class="intro-tx">첨부공고문과 <b>내 조건 바로 대조해드려요</b></span></div>');
     // ② 정렬 칩 2개만 (상단 탭 제거)
     h.push('<div class="sort-chips" role="group" aria-label="공고 정렬">');
     [['deadline', '마감임박순'], ['latest', '최신순']].forEach(function (o) {
@@ -3142,10 +3264,10 @@
   }
   function renderFootNote() {
     var scope = state.showLicenseFact
-      ? '공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 매일 아침 수집 ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ')'
-      : '공공데이터포털 공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 매일 아침 수집 일반 공고 ' + fmtNum(LIVE_N.general) + '건';
+      ? '공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) ' + fmtNum(LIVE_N.total) + '건(일반 ' + fmtNum(LIVE_N.general) + ' · 교사·면허직 ' + fmtNum(LIVE_N.license) + ')'
+      : '공공데이터포털 공식 OpenAPI 4종(잡알리오 · 나라일터 · 클린아이 · 서울교육일자리포털) 일반 공고 ' + fmtNum(LIVE_N.general) + '건';
     return '<div class="foot-note">NEXT JOB 비공개 베타 · 판정 2026-12-25 스냅샷 · 목록 ' + esc(LIVE_N.snapshot) + ' · 저장은 이 브라우저에만'
-      + '<br><span class="scope-line">수집 범위: ' + scope + ' + 판정 스냅샷 잡알리오 43공고 · 나라일터 교육청·학교 50건 · 시·도 교육청 자체 게시판(17곳)·시·군·구 지자체·보건소 자체 공고는 아직 미포함(매일 아침 수집 확대 예정) '
+      + '<br><span class="scope-line">수집 범위: ' + scope + ' + 판정 스냅샷 잡알리오 43공고 · 나라일터 교육청·학교 50건 · 시·도 교육청 자체 게시판(17곳)·시·군·구 지자체·보건소 자체 공고는 아직 미포함(수집 범위 확대 예정) '
       + '<button type="button" class="link-btn" data-action="open-info">기준 보기</button></span></div>';
   }
 
@@ -3633,8 +3755,8 @@
 
     h.push('<div class="d-actions">');
     h.push('<button type="button" class="act-btn' + (st === 'saved' ? ' saved' : '') + '" data-action="toggle-save" data-key="' + esc(u.key) + '">' + (st === 'saved' ? '★ 관심 저장됨' : '☆ 관심 저장') + '</button>');
-    h.push('<button type="button" class="act-btn' + (st === 'applied' ? ' applied' : '') + '" data-action="toggle-apply" data-key="' + esc(u.key) + '">' + (st === 'applied' ? '✓ 지원함 표시됨' : '지원함으로 표시') + '</button>');
-    h.push('<button type="button" class="act-btn" data-action="ics-one" data-key="' + esc(u.key) + '">폰 캘린더에 추가</button>');
+    h.push('<button type="button" class="act-btn' + (st === 'applied' ? ' applied' : '') + '" data-action="toggle-apply" data-key="' + esc(u.key) + '">' + (st === 'applied' ? '✓ 지원 공고로 저장됨' : '✓ 지원 공고로 저장') + '</button>');
+    h.push('<button type="button" class="act-btn" data-action="ics-one" data-key="' + esc(u.key) + '">캘린더 저장</button>');
     h.push('</div>');
 
     h.push('<div class="sec"><h2>필수 자격요건 <small>' + required.length + '건</small></h2><div class="sec-body">');
@@ -3768,6 +3890,17 @@
     out.sort(liveCompare);
     return out;
   }
+  // v8.7.4.11 — 실시간 공고 '지원' 목록(내 공고 · 플래너 공용)
+  function plannerAppliedLive() {
+    var out = [];
+    for (var id in (state.liveApplied || {})) {
+      if (!Object.prototype.hasOwnProperty.call(state.liveApplied, id)) continue;
+      var j = LIVE_BY_ID[id];
+      if (j) out.push(j);
+    }
+    out.sort(liveCompare);
+    return out;
+  }
   function plannerAvailKeys(p) {
     var out = [];
     for (var i = 0; i < p.units.length; i++) {
@@ -3799,6 +3932,15 @@
       if (isDeadlinePast(d, liveDeadlineTime(j), now)) continue;   // v8.7.4.4 — 같은 날 마감 시각 지난 공고는 달력 점에서도 숨김
       slot(d).saved++;
     }
+    var appliedLive = plannerAppliedLive();
+    for (var ka = 0; ka < appliedLive.length; ka++) {
+      var ja = appliedLive[ka];
+      if (liveIsRolling(ja)) continue;
+      var da = String(ja.deadline || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(da) || da < today) continue;
+      if (isDeadlinePast(da, liveDeadlineTime(ja), now)) continue;
+      slot(da).applied++;
+    }
     return map;
   }
   function plannerDayMarks(map, ds, today) {
@@ -3829,7 +3971,7 @@
     return '<span class="badge st-' + best.tone + '">' + esc(txt) + '</span>';
   }
   function plannerFavBtn(p, info, availKeys) {
-    if (info.applied.length) return '<span class="di-fav applied" aria-label="지원함">✓ 지원</span>';
+    if (info.applied.length) return '<span class="di-fav applied" aria-label="지원 공고">✓ 지원</span>';
     if (info.saved.length) return '<button type="button" class="di-fav on" data-action="planner-like-judged" data-pid="' + esc(p.id) + '" aria-pressed="true" aria-label="관심 해제">★ 관심</button>';
     if (availKeys && availKeys.length) return '<button type="button" class="di-fav" data-action="planner-like-judged" data-pid="' + esc(p.id) + '" aria-pressed="false" aria-label="관심 공고로 저장">☆ 관심</button>';
     return '';
@@ -3861,7 +4003,7 @@
     h.push('</div>');
     h.push('<div class="di-actions">');
     h.push('<a class="di-link" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>');
-    h.push('<button type="button" class="di-ics" data-action="ics-posting" data-pid="' + esc(p.id) + '">캘린더 추가</button>');
+    h.push('<button type="button" class="di-ics" data-action="ics-posting" data-pid="' + esc(p.id) + '">캘린더 저장</button>');
     h.push('<button type="button" class="di-open" data-action="cal-open" data-pid="' + esc(p.id) + '">공고 보기</button>');
     h.push('</div></div></article>');
     return h.join('');
@@ -3870,20 +4012,22 @@
     var dd = liveDday(j, today);
     var pay = livePayText(j);
     var emp = liveEmpOf(j);
+    var mark = liveMarkOf(j.id);
     var h = [];
-    h.push('<article class="day-item live-item has-my" data-lid="' + esc(j.id) + '">');
+    h.push('<article class="day-item live-item has-my" data-lid="' + esc(j.id) + '" data-mark="' + esc(mark || '') + '">');
     h.push(orgMarkHtml(j.org));
     h.push('<div class="di-body">');
     h.push('<div class="di-top"><span class="di-org">' + esc(j.org || '기관 미상') + '</span><span class="di-flags">' + liveDdayHtml(j, today) + '</span></div>');
     h.push('<div class="di-key">' + esc(j.title) + '</div>');
     h.push('<div class="di-meta">');
-    h.push('<button type="button" class="di-fav on" data-action="live-like" data-lid="' + esc(j.id) + '" aria-pressed="true" aria-label="관심 해제">★ 관심</button>');
+    if (mark === 'applied') h.push('<button type="button" class="di-fav on ap" data-action="live-to-saved" data-lid="' + esc(j.id) + '" aria-label="관심 공고로 내리기">✓ 지원</button>');
+    else h.push('<button type="button" class="di-fav on" data-action="live-like" data-lid="' + esc(j.id) + '" aria-pressed="true" aria-label="관심 해제">★ 관심</button>');
     h.push('<span class="pl-auto">✓ 자동 저장됨</span>');
-    h.push('<span class="di-when">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</span>');
+    h.push('<span class="di-when">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(liveRegOf(j)) + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</span>');
     h.push('</div>');
     h.push('<div class="di-actions">');
     h.push('<a class="di-link" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>');
-    h.push('<button type="button" class="di-ics" data-action="ics-live" data-lid="' + esc(j.id) + '">캘린더 추가</button>');
+    h.push('<button type="button" class="di-ics" data-action="ics-live" data-lid="' + esc(j.id) + '">캘린더 저장</button>');
     h.push('<button type="button" class="di-open" data-action="open-live" data-lid="' + esc(j.id) + '">공고 보기</button>');
     h.push('</div></div></article>');
     return h.join('');
@@ -3898,7 +4042,7 @@
     h.push('<div class="di-title">' + esc(p.title) + '</div>');
     h.push('<div class="di-meta"><span class="di-when">교육청·학교 공고 · 목록 매칭 · 판정 없음(원문 확인)</span></div>');
     h.push('<div class="di-actions"><a class="di-link" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>'
-      + '<button type="button" class="di-ics" data-action="ics-nara" data-nid="' + esc(p.id) + '">캘린더 추가</button></div>');
+      + '<button type="button" class="di-ics" data-action="ics-nara" data-nid="' + esc(p.id) + '">캘린더 저장</button></div>');
     h.push('</div></article>');
     return h.join('');
   }
@@ -3922,6 +4066,14 @@
       if (String(j.deadline || '').slice(0, 10) !== sel) continue;
       if (sel < today || isDeadlinePast(sel, liveDeadlineTime(j), now)) continue;
       out.live.push(j);
+    }
+    var appliedLive = plannerAppliedLive();
+    for (var ka = 0; ka < appliedLive.length; ka++) {
+      var ja = appliedLive[ka];
+      if (liveIsRolling(ja)) continue;
+      if (String(ja.deadline || '').slice(0, 10) !== sel) continue;
+      if (sel < today || isDeadlinePast(sel, liveDeadlineTime(ja), now)) continue;
+      out.live.push(ja);
     }
     if (plannerSpOn()) {
       for (var n = 0; n < SP_POSTINGS.length; n++) {
@@ -3954,7 +4106,8 @@
       h.push('</div>');
     }
     if (data.live.length) {
-      h.push('<div class="day-sec"><b>관심 공고</b><span>' + data.live.length + '건</span></div>');
+      var hasAppLive = data.live.some(function (lj) { return liveMarkOf(lj.id) === 'applied'; });
+      h.push('<div class="day-sec"><b>' + (hasAppLive ? '관심·지원 공고' : '관심 공고') + '</b><span>' + data.live.length + '건</span></div>');
       h.push('<div class="day-items">');
       data.live.forEach(function (j) { h.push(plannerLiveRow(j, today)); });
       h.push('</div>');
@@ -3992,6 +4145,15 @@
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today) continue;
       if (isDeadlinePast(d, liveDeadlineTime(j), now)) continue;   // v8.7.4.4 — 같은 날 마감 시각 지난 관심 공고는 다가오는 일정에서 숨김
       add(d, 'live', j);
+    }
+    var appliedLive = plannerAppliedLive();
+    for (var ka = 0; ka < appliedLive.length; ka++) {
+      var ja = appliedLive[ka];
+      if (liveIsRolling(ja)) continue;
+      var da = String(ja.deadline || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(da) || da < today) continue;
+      if (isDeadlinePast(da, liveDeadlineTime(ja), now)) continue;
+      add(da, 'live', ja);
     }
     if (plannerSpOn()) {
       for (var n = 0; n < SP_POSTINGS.length; n++) {
@@ -4127,10 +4289,11 @@
     h.push('</div>');
     h.push(renderPlannerDayPanel(sel, today, now));
     h.push(renderPlannerUpcoming(today, now));
-    // v8.7.4 — ☆ 관심·지원함 체크 → 자동 저장(내 공고·플래너) · 저장 버튼은 '지원 가능 마감 전체 저장' 단일
-    h.push('<div class="pl-export"><div class="pl-export-h"><b>캘린더에 저장</b><span>지원 가능 마감 전체</span></div>');
-    h.push('<div class="auto-saved" id="plAutoSaved"><b>✓</b> ☆ 관심·지원 표시한 공고는 자동으로 플래너에 담겨요</div>');
-    h.push('<div class="cal-actions single"><button type="button" class="act-btn primary" data-action="ics-available">지원 가능 마감 전체 저장</button></div></div>');
+    // v8.7.4 — ☆ 관심 · ✓ 지원 체크 → 자동 저장(내 공고·플래너) · 저장 버튼은 '지원 가능 마감 전체 저장' 단일
+    // v8.7.4.11 — 캘린더 저장을 한 줄로 단순화(설명 문장 벽 제거 · 1줄 호환 안내만)
+    h.push('<div class="pl-export"><div class="pl-export-h"><b>캘린더 저장</b></div>');
+    h.push('<div class="cal-actions single"><button type="button" class="act-btn primary" data-action="ics-available">지원 가능 마감 전체 저장</button></div>');
+    h.push('<div class="ics-note">.ics 파일 하나로 저장돼요 — 아이폰·갤럭시·구글 캘린더·PC 모두 열려요</div></div>');
     h.push('<div class="foot-note">현재 시각 기준 마감된 공고는 자동으로 숨겨요 · 관심·지원 표시는 이 브라우저에만 저장돼요.</div>');
     el.innerHTML = h.join('');
 
@@ -4141,82 +4304,115 @@
     }
   }
 
-  // ---------- 내 공고 (v8.7.3 — 기존 '지원 현황' 탭 · 저장/지원 목록 + 실시간 ☆관심 공고) ----------
-  function statusLiveCard(j, today) {
+  // ---------- 내 공고 (v8.7.4.11 — 관심 · 지원 · 마감 탭 · 지원 공고 분리 · 1탭 캘린더 저장) ----------
+  function statusLiveCard(j, today, mark) {
     var dd = liveDday(j, today);
     var pay = livePayText(j);
     var emp = liveEmpOf(j);
+    var isSaved = mark === 'saved';
     var h = [];
-    h.push('<div class="st-card live" data-lid="' + esc(j.id) + '">');
+    h.push('<div class="st-card live" data-lid="' + esc(j.id) + '" data-mark="' + esc(mark) + '">');
     h.push('<div class="sc-top"><div style="min-width:0"><div class="sc-org">' + esc(j.org || '기관 미상') + '</div>'
       + '<div class="sc-name">' + esc(j.title || '') + '</div>'
-      + '<div class="sc-meta">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(j.reg || '—') + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</div></div>'
+      + '<div class="sc-meta">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline)) + ' ' + esc(dd.label)) + ' · ' + esc(liveRegOf(j)) + (emp.text ? ' · ' + esc(emp.text) : '') + (pay ? ' · ' + esc(pay) : '') + '</div></div>'
       + '<div class="sc-side">' + liveCardBadgesHtml(j, today, hasParsedDetail(j.id)) + '</div></div>');
     h.push('<div class="sc-actions">');
-    h.push('<button type="button" data-action="live-like" data-lid="' + esc(j.id) + '">★ 관심 해제</button>');
-    h.push('<button type="button" data-action="open-live" data-lid="' + esc(j.id) + '">상세 보기</button>');
-    h.push('<a class="sc-link" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>');
-    h.push('</div></div>');
+    if (isSaved) h.push('<button type="button" class="ok" data-action="live-to-applied" data-lid="' + esc(j.id) + '">지원 공고로 이동</button>');
+    else h.push('<button type="button" class="ok back" data-action="live-to-saved" data-lid="' + esc(j.id) + '">관심 공고로 내리기</button>');
+    h.push('<button type="button" data-action="ics-live" data-lid="' + esc(j.id) + '">캘린더 저장</button>');
+    h.push('</div>');
+    h.push('<div class="sc-links">'
+      + '<button type="button" class="lnk" data-action="open-live" data-lid="' + esc(j.id) + '">상세 보기</button>'
+      + '<a class="lnk" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>'
+      + '<button type="button" class="lnk rm" data-action="' + (isSaved ? 'live-like' : 'live-remove') + '" data-lid="' + esc(j.id) + '">' + (isSaved ? '☆ 관심 해제' : '✕ 지원 해제') + '</button></div>');
+    h.push('</div>');
+    return h.join('');
+  }
+  function statusUnitCard(rec, today, mark) {
+    var p = rec.posting, u = rec.unit, v = state.verdicts[u.key];
+    var isSaved = mark === 'saved';
+    var h = [];
+    h.push('<div class="st-card" data-key="' + esc(u.key) + '" data-mark="' + esc(mark) + '">');
+    h.push('<div class="sc-top"><div style="min-width:0"><div class="sc-org">' + esc(p.org) + ' · ' + esc(p.id) + '</div>'
+      + '<div class="sc-name">' + esc(u.name) + '</div>'
+      + '<div class="sc-meta">' + esc(fmtDateKo(p.deadline.date)) + (p.deadline.time ? ' ' + esc(p.deadline.time) : '') + ' · ' + esc(u.employment_type) + ' · ' + esc((u.region || []).join('·')) + '</div></div>'
+      + '<div class="sc-side">' + (v ? badgeHtml(v.status) : '') + ddayHtml(p.deadline.date, today) + '</div></div>');
+    h.push('<div class="sc-actions">');
+    if (isSaved) h.push('<button type="button" class="ok" data-action="move-to-applied" data-key="' + esc(u.key) + '">지원 공고로 이동</button>');
+    else h.push('<button type="button" class="ok back" data-action="move-to-saved" data-key="' + esc(u.key) + '">관심 공고로 내리기</button>');
+    h.push('<button type="button" data-action="ics-one" data-key="' + esc(u.key) + '">캘린더 저장</button>');
+    h.push('</div>');
+    h.push('<div class="sc-links">'
+      + '<button type="button" class="lnk" data-action="open-unit" data-key="' + esc(u.key) + '">상세 보기</button>'
+      + '<a class="lnk" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">원문 ↗</a>'
+      + '<button type="button" class="lnk rm" data-action="toggle-clear" data-key="' + esc(u.key) + '">' + (isSaved ? '☆ 관심 해제' : '✕ 지원 해제') + '</button></div>');
+    h.push('</div>');
     return h.join('');
   }
   function renderStatus() {
     var el = $('screen-status');
     var today = todayStr();
     var now = kstNow();
-    var saved = [], applied = [];
+    var focus = state.statusFocus || 'all';   // 'all' | 'saved' | 'applied' | 'past'
+    var saved = [], applied = [], past = [];
+    function pushLive(j, mark) {
+      var isPast = plannerIsPastLive(j);
+      var item = { kind: 'live', j: j, mark: mark, past: isPast, deadline: String(j.deadline || '').slice(0, 10) };
+      if (isPast) past.push(item); else if (mark === 'saved') saved.push(item); else applied.push(item);
+    }
+    plannerLikedLive().forEach(function (j) { pushLive(j, 'saved'); });
+    plannerAppliedLive().forEach(function (j) { pushLive(j, 'applied'); });
     for (var i = 0; i < UNITS.length; i++) {
       var rec = UNITS[i], st = unitStatus(rec.unit.key);
-      if (st === 'saved') saved.push(rec);
-      else if (st === 'applied') applied.push(rec);
+      if (st !== 'saved' && st !== 'applied') continue;
+      var pd = rec.posting.deadline, isP = isDeadlinePast(pd.date, pd.time, now);
+      var it = { kind: 'unit', rec: rec, mark: st, past: isP, deadline: pd.date || '' };
+      if (isP) past.push(it); else if (st === 'saved') saved.push(it); else applied.push(it);
     }
-    function byDeadline(a, b) { return (a.posting.deadline.date || '') < (b.posting.deadline.date || '') ? -1 : 1; }
-    saved.sort(byDeadline); applied.sort(byDeadline);
-    var liked = plannerLikedLive();
-    var allJudged = saved.concat(applied);
-    var pastN = allJudged.filter(function (r) { return isDeadlinePast(r.posting.deadline.date, r.posting.deadline.time, now); }).length
-      + liked.filter(plannerIsPastLive).length;
+    function byDead(a, b) { return a.deadline < b.deadline ? -1 : a.deadline > b.deadline ? 1 : 0; }
+    saved.sort(byDead); applied.sort(byDead); past.sort(byDead);
+    var totalN = saved.length + applied.length + past.length;
 
     var h = [];
     h.push('<div class="page-head"><h1>내 공고</h1><p>관심·지원 표시한 공고가 여기에 모여요 · 이 브라우저에만 저장돼요.</p></div>');
-    h.push('<div class="status-sum">'
-      + '<div class="cell"><div class="num">' + (saved.length + liked.length) + '</div><div class="lbl">관심 저장</div></div>'
-      + '<div class="cell"><div class="num">' + applied.length + '</div><div class="lbl">지원함</div></div>'
-      + '<div class="cell"><div class="num">' + pastN + '</div><div class="lbl">마감 지남</div></div></div>');
-
-    h.push('<div class="auto-saved" id="stAutoSaved"><b>✓</b> 관심·지원 표시는 자동 저장돼요 — 내 공고와 플래너 달력에 바로 반영</div>');
-
-    if (!saved.length && !applied.length && !liked.length) {
-      h.push('<div class="empty"><b>아직 저장한 공고가 없어요</b>홈 카드에서 ☆관심을 누르거나, 공고 상세에서 「관심」이나 「지원함으로 표시」를 누르면 여기에 모여요.</div>');
+    // v8.7.4.11 — 상단 관심·지원·마감 숫자 전부 클릭 버튼(누르면 그 목록만 · 다시 누르면 전체)
+    h.push('<div class="status-sum" role="tablist" aria-label="내 공고 구분">'
+      + '<button type="button" class="cell' + (focus === 'saved' ? ' on' : '') + '" role="tab" aria-selected="' + (focus === 'saved' ? 'true' : 'false') + '" data-action="status-focus" data-val="saved"><div class="num">' + saved.length + '</div><div class="lbl">관심</div></button>'
+      + '<button type="button" class="cell' + (focus === 'applied' ? ' on' : '') + '" role="tab" aria-selected="' + (focus === 'applied' ? 'true' : 'false') + '" data-action="status-focus" data-val="applied"><div class="num">' + applied.length + '</div><div class="lbl">지원</div></button>'
+      + '<button type="button" class="cell' + (focus === 'past' ? ' on' : '') + '" role="tab" aria-selected="' + (focus === 'past' ? 'true' : 'false') + '" data-action="status-focus" data-val="past"><div class="num">' + past.length + '</div><div class="lbl">마감</div></button>'
+      + '</div>');
+    if (!totalN) {
+      h.push('<div class="empty"><b>아직 저장한 공고가 없어요</b>홈 카드에서 ☆를 누르거나, 공고 상세에서 「관심」·「지원」을 누르면 여기에 모여요.</div>');
       el.innerHTML = h.join('');
       return;
     }
-
-    if (liked.length) {
-      h.push('<div class="month-label"><b>관심 공고</b><span>' + liked.length + '건</span></div>');
-      liked.forEach(function (j) { h.push(statusLiveCard(j, today)); });
+    if (focus !== 'all') {
+      h.push('<div class="st-focus-bar"><span>' + (focus === 'saved' ? '관심 공고' : focus === 'applied' ? '지원 공고' : '마감 지난 공고') + '만 보고 있어요</span>'
+        + '<button type="button" class="link-btn" data-action="status-focus" data-val="all">전체 보기</button></div>');
     }
-
-    [['saved', '관심 저장', saved], ['applied', '지원함', applied]].forEach(function (grp) {
-      if (!grp[2].length) return;
-      h.push('<div class="month-label"><b>' + grp[1] + '</b><span>' + grp[2].length + '건</span></div>');
-      grp[2].forEach(function (rec) {
-        var p = rec.posting, u = rec.unit, v = state.verdicts[u.key];
-        h.push('<div class="st-card" data-key="' + esc(u.key) + '">');
-        h.push('<div class="sc-top"><div style="min-width:0"><div class="sc-org">' + esc(p.org) + ' · ' + esc(p.id) + '</div>'
-          + '<div class="sc-name">' + esc(u.name) + '</div>'
-          + '<div class="sc-meta">' + esc(fmtDateKo(p.deadline.date)) + (p.deadline.time ? ' ' + esc(p.deadline.time) : '') + ' · ' + esc(u.employment_type) + ' · ' + esc((u.region || []).join('·')) + '</div></div>'
-          + '<div class="sc-side">' + (v ? badgeHtml(v.status) : '') + ddayHtml(p.deadline.date, today) + '</div></div>');
-        h.push('<div class="sc-actions">');
-        if (grp[0] === 'saved') {
-          h.push('<button type="button" class="ok" data-action="toggle-apply" data-key="' + esc(u.key) + '">지원함으로 표시</button>');
-        } else {
-          h.push('<button type="button" data-action="toggle-save" data-key="' + esc(u.key) + '">관심으로 되돌리기</button>');
-        }
-        h.push('<button type="button" data-action="open-unit" data-key="' + esc(u.key) + '">상세 보기</button>');
-        h.push('<button type="button" data-action="toggle-clear" data-key="' + esc(u.key) + '">표시 해제</button>');
-        h.push('</div></div>');
+    // 1탭 캘린더 저장(.ics) — 관심·지원 공고 전체를 한 파일로 · 개별 저장은 카드 안 '캘린더 저장' 버튼
+    if (focus !== 'past' && (saved.length + applied.length) > 0) {
+      h.push('<div class="st-ics-bar"><button type="button" class="act-btn primary" data-action="ics-saved">관심·지원 공고 전체 캘린더 저장</button>'
+        + '<div class="ics-note">.ics 파일 하나로 저장돼요 — 아이폰·갤럭시·구글 캘린더·PC 모두 열려요</div></div>');
+    }
+    var self = { h: h };
+    function renderSec(items, cls, label) {
+      if (!items.length) return;
+      if (focus !== 'all' && focus !== cls) return;
+      self.h.push('<section class="st-sec st-sec-' + cls + '" id="stSec-' + cls + '">');
+      self.h.push('<div class="month-label"><b>' + label + '</b><span>' + items.length + '건</span></div>');
+      items.forEach(function (x) {
+        if (x.kind === 'live') self.h.push(statusLiveCard(x.j, today, x.mark));
+        else self.h.push(statusUnitCard(x.rec, today, x.mark));
       });
-    });
+      self.h.push('</section>');
+    }
+    renderSec(saved, 'saved', '관심 공고');
+    renderSec(applied, 'applied', '지원 공고');
+    renderSec(past, 'past', '마감 지난 공고');
+    if (focus !== 'all' && ((focus === 'saved' && !saved.length) || (focus === 'applied' && !applied.length) || (focus === 'past' && !past.length))) {
+      h.push('<div class="empty"><b>' + (focus === 'saved' ? '관심 공고' : focus === 'applied' ? '지원 공고' : '마감 지난 공고') + '가 없어요</b>다른 탭을 눌러 확인해 보세요.</div>');
+    }
     el.innerHTML = h.join('');
   }
 
@@ -4269,15 +4465,15 @@
     if (!state.profileSet) {
       // v8.7.4 — 빈 상태로 시작: 예시 값 자동 채움 금지(내 정보 오인 방지)
       h.push('<div class="empty-banner" id="condEmptyBanner"><span class="empty-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></span>'
-        + '<div><div class="et">아직 내 조건이 비어 있어요</div><div class="es">예시 값은 자동으로 채워지지 않아요.<br>직접 입력하거나, <b>예시로 체험</b>을 누를 때만 채워져요.</div></div></div>');
+        + '<div><div class="et">아직 내 조건이 비어 있어요</div><div class="es">직접 입력하거나, <b>예시로 체험</b>을 눌러 보세요 · 입력한 값만 저장돼요</div></div></div>');
     } else if (isExamplePresetId(p.presetId)) {
-      h.push('<div class="ex-banner" id="condExampleBanner">지금 화면은 <b>예시 조건 ' + esc(p.presetId) + '</b>으로 채워져 있어요 — 내 정보가 아니에요. 직접 입력으로 바꾸려면 값을 수정하거나 <b>조건 비우기</b>를 누르세요.</div>');
+      h.push('<div class="ex-banner" id="condExampleBanner">예시 조건 <b>' + esc(p.presetId) + '</b>으로 채워져 있어요 — 내 정보가 아니에요</div>');
     }
 
     // 예시로 체험 (P1~P5 · 특수교사(예시)) — v8.7.4: 누르면 예시 값으로 채워짐 · 내 정보 아님
     h.push('<div class="sec preset-sec"><div class="preset-head"><h2>예시로 체험</h2>'
-      + tipHtml('preset', '조건을 직접 입력하기 전에 샘플 프로필로 미리 둘러봅니다.', '특수교사(예시)는 홈에 교육청·학교 공고도 함께 매칭돼요.')
-      + '<span class="preset-small">누르면 예시 값으로 채워짐 · 내 정보 아님</span></div><div class="sec-body">');
+      + tipHtml('preset', '샘플 프로필로 미리 둘러보기', '특수교사(예시)는 교육청·학교 공고도 매칭돼요.')
+      + '<span class="preset-small">내 정보 아님</span></div><div class="sec-body">');
     h.push('<div class="preset-row">');
     PRESETS.forEach(function (pr) {
       var active = state.profileSet && p.presetId === pr.id;
@@ -4288,29 +4484,34 @@
     h.push('</div>');
     h.push('</div></div>');
 
-    // 기본
+    // 기본 — v8.7.4.11: 비워 둘 수 있는 항목은 '선택'으로 통일(필수 ↔ '안 써도 된다' 모순 제거) · 안내 다이어트
     h.push('<div class="sec"><h2>기본</h2><div class="sec-body">');
-    h.push('<div class="row2"><div class="field"><div class="flabel"><b>나이 (만)</b>' + rqChip('필수') + '</div>'
+    h.push('<div class="row2"><div class="field"><div class="flabel"><b>나이 (만)</b>' + rqChip('선택') + '</div>'
       + '<input class="num-input" type="number" inputmode="numeric" min="15" max="80" step="1" data-field="age" placeholder="직접 입력" value="' + esc(p.age == null ? '' : p.age) + '">'
-      + '<div class="fhint">비워두면 연령·정년 제한을 확인하지 않아요</div></div>'
+      + '<div class="fhint">비워두면 연령·정년 요건은 확인 필요로 표시</div></div>'
       + '<div class="field"><div class="flabel"><b>경력 (년)</b>' + rqChip('선택') + '</div>'
       + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" placeholder="직접 입력" value="' + esc(p.experience_years == null ? '' : p.experience_years) + '">'
-      + '<div class="fhint">비워두면 경력 요건은 확인 필요로 표시해요</div></div></div>');
-    h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('필수') + '</div><div class="seg">'
+      + '<div class="fhint">비워두면 경력 요건은 확인 필요로 표시</div></div></div>');
+    h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('선택') + '</div><div class="seg">'
       + ['남성', '여성'].map(function (g) { return '<button type="button" class="' + (p.gender === g ? 'on' : '') + '" data-action="set-gender" data-val="' + g + '">' + g + '</button>'; }).join('')
-      + '</div><div class="fhint">비워두면 성별 제한 문구가 있는 공고만 확인 필요로 표시해요</div></div>');
-    h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('필수') + '</div>'
+      + '</div><div class="fhint">비워두면 성별 제한 문구만 확인 필요로 표시</div></div>');
+    h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('선택') + '</div>'
       + '<select class="sel-input" data-field="education"><option value=""' + (!p.education ? ' selected' : '') + '>학력 선택</option>' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
-      + '<div class="fhint">학력무관은 누구나 통과해요 · 비워두면 학력 요건은 확인 필요로 표시해요</div></div>');
-    h.push('<div class="fhint cond-hint">값을 입력하면 내 조건으로 저장돼요. 입력 전에는 판정 없이 공고만 보여 드려요.</div>');
+      + '<div class="fhint">비워두면 학력 요건은 확인 필요로 표시</div></div>');
+    h.push('<div class="fhint cond-hint">입력한 값은 바로 저장돼요 · 비워 둔 항목은 확인 필요로 표시돼요</div>');
     h.push('</div></div>');
 
-    // 지역
-    h.push('<div class="sec"><h2>희망 지역</h2><div class="sec-body">');
-    h.push('<div class="field"><div class="flabel"><b>시·도</b>' + rqChip('필수') + '</div>'
-      + '<select class="sel-input" data-field="region"><option value=""' + (!p.region ? ' selected' : '') + '>시·도 선택</option>' + REGION_OPTIONS.map(function (r) { return '<option value="' + r + '"' + (p.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>'
-      + '<div class="fhint">전국 모집 단위는 지역과 관계없이 자동 노출돼요 · 비워두면 근무지 요건은 확인 필요로 표시해요</div></div>');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>지역 무관 (전국 지원)' + rqChip('선택') + '</b><span>켜면 지역과 관계없이 모든 모집단위를 판정해요</span></div>'
+    // 지역 (v8.7.4.11 — 희망지역 복수 선택 칩 · 전남/광주 독립 선택지 17개 시·도)
+    var myRegs = profileRegions(p);
+    h.push('<div class="sec"><h2>희망 지역 ' + rqChip('선택') + ' <small>복수 선택</small></h2><div class="sec-body">');
+    h.push('<div class="emp-chips region-chips" role="group" aria-label="희망 지역">');
+    REGION_OPTIONS.forEach(function (r) {
+      var on = myRegs.indexOf(r) !== -1;
+      h.push('<button type="button" class="chip' + (on ? ' active' : '') + '" data-action="toggle-region" data-val="' + esc(r) + '" aria-pressed="' + on + '">' + esc(r) + '</button>');
+    });
+    h.push('</div>');
+    h.push('<div class="fhint">여러 곳 고를 수 있어요 · 전국 공고는 자동 노출 · 비워두면 근무지 요건은 확인 필요로 표시</div>');
+    h.push('<div class="field" style="margin-top:10px"><div class="toggle-row"><div class="t-text"><b>지역 무관 (전국 지원)' + rqChip('선택') + '</b><span>켜면 지역과 관계없이 모든 공고를 판정해요</span></div>'
       + '<button type="button" class="switch' + (p.region_flexible ? ' on' : '') + '" data-action="toggle-region-flex" role="switch" aria-checked="' + (!!p.region_flexible) + '" aria-label="지역 무관"></button></div></div>');
     h.push('</div></div>');
 
@@ -4320,11 +4521,11 @@
       var on = (p.employment_allowed || []).indexOf(f) !== -1;
       h.push('<button type="button" class="chip' + (on ? ' active' : '') + '" data-action="toggle-emp" data-val="' + f + '">' + f + '</button>');
     });
-    h.push('</div><div class="fhint">고른 고용형태 밖의 모집단위는 지원 불가로 판정돼요 · 모두 해제하면 모든 모집단위가 지원 불가로 판정돼요</div></div></div>');
+    h.push('</div><div class="fhint">1개 이상 고르세요 · 모두 해제하면 지원 불가로 판정돼요</div></div></div>');
 
     // 자격증
-    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>Q-Net 국가기술자격 전 종목 검색 · 목록 외 직접 추가</small></h2><div class="sec-body">');
-    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">비워두면 \'보유 없음\'으로 보고, 필수 자격증이 있는 모집단위는 지원 불가로 판정돼요</div>');
+    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>국가기술자격·민간자격 검색</small></h2><div class="sec-body">');
+    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">비워두면 보유 없음으로 보고, 필수 자격증이 있는 공고는 조건 미달로 판정</div>');
     h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 식물보호기사, 컴퓨터활용능력, 전기기능사)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
     h.push('<div class="cert-results" id="certResults" hidden></div>');
     h.push('<div class="cert-custom" id="certCustom" hidden></div>');
@@ -4337,7 +4538,7 @@
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
     var cc = certCatalogCounts();
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종 중 일반 자격증 ' + GENERAL_CERTS.length + '종에서 골라요 — Q-Net 국가기술자격 ' + cc.qnet + '종(기술사·기능장·기사·산업기사·기능사·서비스 분야, 2026-12-28 큐넷 공개 목록 542종 + 2025-12-31 공공데이터포털 공식 파일 513종 합집합) · 과거·통합 자격 ' + cc.legacy + '종 · 운전면허 ' + cc.driver + '종 · 특수교사 교원자격 ' + cc.teacher + '종 · 기타 자격·면허 ' + cc.other + '종. 의사·약사·간호사·변호사 등 전문면허 ' + cc.pro + '종은 이 목록에 나오지 않아요(맨 위 ‘면허직 포함’ 토글에서 별도로 보기). <b>특수교사 자격증</b>을 고르면 홈에 교육청·학교 공고(나라일터 실측 50건)가 <b>목록 매칭</b>으로 함께 보여요. 목록에 없는 자격은 검색어 그대로 <b>‘직접 추가’</b>로 담을 수 있어요.</div>');
+    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종(국가기술자격·민간·공공기관 자격) 중에서 골라요 · 목록에 없으면 검색어 그대로 <b>직접 추가</b> · <b>특수교사 자격증</b>을 고르면 교육청·학교 공고도 함께 매칭돼요 · 전문면허(의사·약사·간호사 등)는 맨 위 <b>면허직 포함</b>에서 따로 봐요.</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -4345,9 +4546,9 @@
 
     // 기타 자격
     h.push('<div class="sec"><h2>기타 자격·우대</h2><div class="sec-body">');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>장애인' + rqChip('선택') + '</b><span>비워두면 \'해당 없음\'으로 보고 장애인 제한경쟁 단위는 지원 불가로 판정돼요</span></div>'
+    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>장애인' + rqChip('선택') + '</b><span>비워두면 해당 없음으로 보고, 장애인 제한경쟁 공고는 조건 미달로 판정</span></div>'
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.disability === '없음' ? 'on' : '') + '" data-action="set-disability" data-val="없음">없음</button><button type="button" class="' + (p.disability === '있음' ? 'on' : '') + '" data-action="set-disability" data-val="있음">있음</button></div></div></div>');
-    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>보훈 취업지원대상자' + rqChip('선택') + '</b><span>비워두면 \'아님\'으로 보고 보훈 제한경쟁 단위는 지원 불가로 판정돼요</span></div>'
+    h.push('<div class="field"><div class="toggle-row"><div class="t-text"><b>보훈 취업지원대상자' + rqChip('선택') + '</b><span>비워두면 아님으로 보고, 보훈 제한경쟁 공고는 조건 미달로 판정</span></div>'
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
@@ -4461,14 +4662,19 @@
   // v8.5.2 — 내 조건 지역 자동 연동: 조건 설정 + '지역 무관' 아님 → 나라일터 공고도 내 지역만 기본 표시
   //          ('다른 지역도 보기' 1탭 토글 · 0건이면 '선택 지역(○) 매칭 공고가 없어요' + '전체 지역 보기').
   function naraEffectiveRegion() {
-    if (state.naraRegionAuto && state.profileSet && !state.profile.region_flexible) return state.profile.region;
+    // v8.7.4.11 — 희망지역이 여러 곳이면 한 곳으로 잠그지 않고 전체 지역으로 보여준다(1곳일 때만 기존처럼 잠금).
+    if (state.naraRegionAuto && state.profileSet && !state.profile.region_flexible) {
+      var nrs = profileRegions(state.profile);
+      if (nrs.length === 1) return nrs[0];
+      return 'all';
+    }
     return state.naraRegion;
   }
 
   function renderNaraBlock(today, spCerts) {
     var total = SP_POSTINGS.length;
     var matchN = SP_POSTINGS.filter(naraIsMatch).length;
-    var regionLocked = !!(state.profileSet && !state.profile.region_flexible);
+    var regionLocked = !!(state.profileSet && !state.profile.region_flexible && profileRegions(state.profile).length === 1);
     var effRegion = naraEffectiveRegion();
     var f = { level: state.naraLevel, job: state.naraJob, region: effRegion };
     var list = SP_POSTINGS.filter(function (p) {
@@ -4497,7 +4703,7 @@
     h.push('<div class="nara-head">'
       + '<div class="nara-hrow"><h2 class="nara-h">교육청·학교 공고</h2>'
       + '<span class="nara-chip-match">목록 매칭 <b>' + matchN + '</b></span></div>'
-      + '<div class="nara-sub">내 자격증 <b>' + esc(spCerts.join(', ')) + '</b> · 나라일터 실측 <b>' + total + '건</b> · 2026-12-25 수집 스냅샷 · 매일 아침 수집 연결 예정</div>'
+      + '<div class="nara-sub">내 자격증 <b>' + esc(spCerts.join(', ')) + '</b> · 나라일터 실측 <b>' + total + '건</b> · 2026-12-25 수집 스냅샷</div>'
       + '</div>');
     h.push('<div class="nara-note">이 공고들은 <b>목록 매칭</b>입니다 — 자격증 이름과 공고 직무·교과 키워드가 일치하는 공고를 찾아준 것(자격 키워드 일치 · 원문 확인)이며, 첨부 원문은 판독하지 않아 <b>지원 가능 여부 판정이 아닙니다</b>. 위 요약 숫자(지원 가능 등)에는 포함되지 않습니다.</div>');
     h.push('<div class="nara-chips" role="group" aria-label="교육청·학교 공고 보기">'
@@ -4550,7 +4756,7 @@
   // 첫 방문(저장된 프로필 없음 · onboardingDone=false)에 스플래시가 끝난 직후 1회만 띄운다.
   // 고른 값은 내 조건 탭과 같은 profile 필드로 저장되고, goTab('home') → render() → recomputeVerdicts()로
   // 홈의 지원 가능/불가 배지와 specupResult() 스펙업 +N곳이 첫 화면에 바로 반영된다.
-  var obSel = { region: '', education: '', certs: [], none: false };
+  var obSel = { regions: [], all: false, education: '', certs: [], none: false };
 
   function onboardingEligible() {
     return !state.profileSet && !state.onboardingDone;
@@ -4569,10 +4775,10 @@
     if (!rBox || !eBox || !cBox) return;
     var h = [];
     REGION_OPTIONS.forEach(function (r) {
-      var on = obSel.region === r;
+      var on = !obSel.all && (obSel.regions || []).indexOf(r) !== -1;
       h.push('<button type="button" class="ob-chip' + (on ? ' on' : '') + '" data-action="ob-region" data-val="' + esc(r) + '" aria-pressed="' + on + '">' + esc(r) + '</button>');
     });
-    var allOn = obSel.region === ONBOARDING_REGION_ALL;
+    var allOn = !!obSel.all;
     h.push('<button type="button" class="ob-chip all' + (allOn ? ' on' : '') + '" data-action="ob-region" data-val="' + ONBOARDING_REGION_ALL + '" aria-pressed="' + allOn + '">상관없음 · 전국</button>');
     rBox.innerHTML = h.join('');
 
@@ -4597,14 +4803,14 @@
       ['region', 'education', 'certs'].forEach(function (g) {
         var f = v.querySelector('.ob-field[data-ob-group="' + g + '"]');
         if (!f) return;
-        var done = g === 'region' ? !!obSel.region : g === 'education' ? !!obSel.education : (obSel.none || obSel.certs.length > 0);
+        var done = g === 'region' ? (obSel.all || (obSel.regions || []).length > 0) : g === 'education' ? !!obSel.education : (obSel.none || obSel.certs.length > 0);
         f.classList.toggle('done', done);
       });
     }
   }
   function showOnboardingIfNeeded() {
     if (!onboardingEligible()) return false;
-    obSel = { region: '', education: '', certs: [], none: false };
+    obSel = { regions: [], all: false, education: '', certs: [], none: false };
     renderOnboarding();
     var v = $('onboardingView');
     if (!v) return false;
@@ -4663,9 +4869,14 @@
       pill.style.opacity = activeIdx >= 0 ? '1' : '0';
       pill.style.transform = 'translateX(' + (Math.max(0, activeIdx) * 100) + '%)';
     }
-    var nStatus = Object.keys(state.statuses).length + Object.keys(state.liveLikes || {}).length;
+    var nStatus = Object.keys(state.statuses).length + liveMarkedCount();
     var bd = $('statusBadge');
     if (bd) { bd.hidden = !nStatus; bd.textContent = String(nStatus); }
+  }
+  function updateStatusBadge() {
+    var n = Object.keys(state.statuses).length + liveMarkedCount();
+    var bd = $('statusBadge');
+    if (bd) { bd.hidden = !n; bd.textContent = String(n); }
   }
 
   function goTab(tab) {
@@ -4779,7 +4990,9 @@
     var v = state.profileSet ? pvVerdict(req, state.profile) : null;
     var dd = liveDday(j, today);
     var srcName = LIVE_SOURCES[j.src] || j.src;
-    var liked = isLiveLiked(id);
+    var lmark = liveMarkOf(id);
+    var liked = lmark === 'saved';
+    var lapplied = lmark === 'applied';
     var isEx = state.profileSet && isExamplePresetId(state.profile.presetId);
     var host = parsedHostOf(j.url);
     var chkByKey = {};
@@ -4790,7 +5003,7 @@
     h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + homeVdBadgeHtml(v) + (dd.rolling ? '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">상시 모집</span>' : '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">' + esc(dd.label) + ' · ' + esc(shortDateKo(j.deadline)) + (dg[PV_DI.TIME] ? ' ' + esc(dg[PV_DI.TIME]) : '') + '</span>') + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
     var empP = liveEmpOf(j);
-    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (empP.text ? ' · ' + esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
+    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(liveRegOf(j)) + (empP.text ? ' · ' + esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
       + (state.profileSet ? ' · <span class="excond' + (isEx ? ' ex' : '') + '">' + esc(homeCondLabel()) + '</span>' : '') + '</div>');
     // ① 판정 배지 + 사유 요약
     if (v) {
@@ -4848,7 +5061,7 @@
     h.push('<div class="dsum">'
       + '<div class="cell"><span class="fk">채용</span><span class="fv">' + esc(dg[PV_DI.COUNT] || '—') + '</span></div>'
       + '<div class="cell"><span class="fk">급여</span><span class="fv">' + esc(dg[PV_DI.PAYCARD] || '—') + '</span></div>'
-      + '<div class="cell"><span class="fk">근무지</span><span class="fv">' + esc(dg[PV_DI.REG_SHORT] || (j.reg || '—')) + '</span></div>'
+      + '<div class="cell"><span class="fk">근무지</span><span class="fv">' + esc(dg[PV_DI.REG_SHORT] || liveRegOf(j)) + '</span></div>'
       + '<div class="cell"><span class="fk">마감</span><span class="fv">' + (dd.rolling ? '상시 모집' : esc(shortDateKo(j.deadline) + (dg[PV_DI.TIME] ? ' ' + dg[PV_DI.TIME] : ''))) + '</span></div>'
       + '</div>');
     // ⑤ 접힌 아코디언 3개: 원문 근거 · 판정 이유 & 체크리스트 · API 원본
@@ -4899,7 +5112,7 @@
     h.push('<details class="acc" data-acc="api"><summary class="acc-h"><svg class="tri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>API 원본 · 판독 주의사항<span class="sub">' + esc(srcName) + ' · 주의 ' + (sum.need + sum.api) + '</span></summary><div class="acc-b">');
     h.push('<div class="kv"><span class="k">출처</span><span class="v">' + esc(srcName) + ' (공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + ')</span></div>');
     h.push('<div class="kv"><span class="k">공고 ID</span><span class="v">' + esc(j.id) + '</span></div>');
-    h.push('<div class="kv"><span class="k">지역 · 고용</span><span class="v">' + esc(j.reg || '—') + ' · ' + (empP.text ? esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '—') + '</span></div>');
+    h.push('<div class="kv"><span class="k">지역 · 고용</span><span class="v">' + esc(liveRegOf(j)) + ' · ' + (empP.text ? esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '—') + '</span></div>');
     h.push('<div class="kv"><span class="k">등록 · 마감</span><span class="v">' + esc(j.posted || '—') + ' · ' + esc(String(j.deadline || '—').slice(0, 10)) + '</span></div>');
     h.push('<div class="kv"><span class="k">원문 URL</span><span class="v">' + esc(j.url) + '</span></div>');
     h.push('<div class="kv"><span class="k">판독</span><span class="v">확인됨 ' + sum.ok + '필드 · 원문 확인 필요 ' + (sum.need + sum.api) + '필드(제한문구 없음 ' + (dg[PV_DI.LIM] | 0) + ' · 원문 직접 확인 ' + ((sum.need + sum.api) - (dg[PV_DI.LIM] | 0)) + ') · 판독 참고 메모 ' + ((p.notes || []).length) + '건</span></div>');
@@ -4915,6 +5128,7 @@
     h.push('<div class="hint">확인된 요건은 공고문 원문 근거로 대조했어요 · 최종 자격은 원문 공고로 확인하세요</div>');
     // 하단 고정 CTA — ☆ 관심 토글 + 지원하기(원문) ↗
     h.push('<div class="ps-cta"><button type="button" class="fav' + (liked ? ' on' : '') + '" data-action="live-like" data-lid="' + esc(id) + '" aria-pressed="' + (liked ? 'true' : 'false') + '"><span class="fav-ic">' + (liked ? '★' : '☆') + '</span><span>관심</span></button>'
+      + '<button type="button" class="fav ap' + (lapplied ? ' on' : '') + '" data-action="live-apply" data-lid="' + esc(id) + '" aria-pressed="' + (lapplied ? 'true' : 'false') + '"><span class="fav-ic">' + (lapplied ? '✓' : '○') + '</span><span>지원</span></button>'
       + '<a class="go ps-orig" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">지원하기 ↗</a></div>');
     h.push('</div>');
     return h.join('');
@@ -4926,7 +5140,9 @@
     var today = todayStr();
     var dd = liveDday(j, today);
     var srcName = LIVE_SOURCES[j.src] || j.src;
-    var liked = isLiveLiked(id);
+    var lmark = liveMarkOf(id);
+    var liked = lmark === 'saved';
+    var lapplied = lmark === 'applied';
     var pay = livePayText(j);
     var h = [];
     h.push('<div class="psheet">');
@@ -4934,9 +5150,9 @@
     h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + liveCardBadgesHtml(j, today, hasParsedDetail(id)) + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
     var empD = liveEmpOf(j);
-    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(j.reg || '—') + (empD.text ? ' · ' + esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
+    h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(liveRegOf(j)) + (empD.text ? ' · ' + esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
     h.push('<div class="tbl ps-summary">');
-    h.push('<div class="row"><div class="k">근무지</div><div class="v">' + esc(j.reg || '원문 확인 필요') + '</div></div>');
+    h.push('<div class="row"><div class="k">근무지</div><div class="v">' + esc(liveRegOf(j)) + '</div></div>');
     h.push('<div class="row"><div class="k">고용형태</div><div class="v">' + (empD.text ? esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '원문 확인 필요') + '</div></div>');
     if (j.cat) h.push('<div class="row"><div class="k">구분</div><div class="v">' + esc(j.cat) + '</div></div>');
     if (j.job) h.push('<div class="row"><div class="k">모집분야</div><div class="v">' + esc(j.job) + '</div></div>');
@@ -4951,6 +5167,7 @@
     h.push('<div class="kv"><span class="k">원문 URL</span><span class="v">' + esc(j.url) + '</span></div>');
     h.push('</div></details></div>');
     h.push('<div class="ps-cta"><button type="button" class="fav' + (liked ? ' on' : '') + '" data-action="live-like" data-lid="' + esc(id) + '" aria-pressed="' + (liked ? 'true' : 'false') + '"><span class="fav-ic">' + (liked ? '★' : '☆') + '</span><span>관심</span></button>'
+      + '<button type="button" class="fav ap' + (lapplied ? ' on' : '') + '" data-action="live-apply" data-lid="' + esc(id) + '" aria-pressed="' + (lapplied ? 'true' : 'false') + '"><span class="fav-ic">' + (lapplied ? '✓' : '○') + '</span><span>지원</span></button>'
       + '<a class="go ps-orig" href="' + esc(j.url) + '" target="_blank" rel="noopener noreferrer">지원하기 ↗</a></div>');
     h.push('</div>');
     return h.join('');
@@ -4963,9 +5180,16 @@
   }
   function toggleLiveLike(id) {
     if (!id || !LIVE_BY_ID[id]) return;
-    if (state.liveLikes[id]) { delete state.liveLikes[id]; showToast('관심 해제'); }
-    else { state.liveLikes[id] = new Date().toISOString(); showToast('관심 공고로 저장 ★'); }
-    saveLiveLikes();
+    var cur = liveMarkOf(id);
+    if (cur === 'saved') { setLiveMark(id, null); showToast('관심 해제'); }
+    else if (cur === 'applied') { setLiveMark(id, 'saved'); showToast('관심 공고로 내렸어요'); }
+    else { setLiveMark(id, 'saved'); showToast('관심 공고로 저장 ★'); }
+  }
+  function toggleLiveApply(id) {
+    if (!id || !LIVE_BY_ID[id]) return;
+    var cur = liveMarkOf(id);
+    if (cur === 'applied') { setLiveMark(id, null); showToast('지원 해제'); }
+    else { setLiveMark(id, 'applied'); showToast('지원 공고로 저장 ✓'); }
   }
   function parsedLoadingSheetHtml() {
     return '<h2 id="sheetTitle">원문 판독 결과</h2>'
@@ -5004,8 +5228,8 @@
     var h = [];
     h.push('<div class="help-sheet" id="helpSheet">');
     h.push('<div class="sh-row"><div><h2 id="sheetTitle">NEXT JOB, 이렇게 동작해요</h2><div class="sub">수집·판독 기준 — 딱 3줄이면 충분해요</div></div><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
-    h.push('<div class="hrow"><span class="hic i1">' + icCal + '</span><div><div class="hnum">01</div><div class="htx">공식 4곳에서 매일 아침 자동 수집</div></div></div>');
-    h.push('<div class="hrow"><span class="hic i2">' + icDoc + '</span><div><div class="hnum">02</div><div class="htx">첨부 공고문을 읽고 내 조건과 1:1 대조</div></div></div>');
+    h.push('<div class="hrow"><span class="hic i1">' + icCal + '</span><div><div class="hnum">01</div><div class="htx">공식 4곳에서 자동 수집</div></div></div>');
+    h.push('<div class="hrow"><span class="hic i2">' + icDoc + '</span><div><div class="hnum">02</div><div class="htx">첨부공고문과 내 조건 바로 대조</div></div></div>');
     h.push('<div class="hrow"><span class="hic i3">' + icLink + '</span><div><div class="hnum">03</div><div class="htx">미확인·최종 요건은 원문 링크로 확인</div></div></div>');
     h.push('<div class="hfoot"><span>수집 ' + esc(LIVE_N.snapshot) + ' · ' + fmtNum(LIVE_N.parsed) + '건 판독</span><span>품질 컷 통과 ' + fmtNum(q) + '건</span></div>');
     h.push('<button type="button" class="act-btn primary help-ok" data-action="sheet-close">확인</button>');
@@ -5117,14 +5341,19 @@
     };
   }
   function exportSavedIcs() {
-    var keys = Object.keys(state.statuses);
-    var liked = plannerLikedLive();
-    if (!keys.length && !liked.length) { showToast('관심·지원 표시한 공고가 없어요. 먼저 ☆를 눌러 주세요.'); return null; }
-    var items = keys.filter(function (k) { return !!UNIT_BY_KEY[k]; }).map(function (k) { return icsItemForUnit(UNIT_BY_KEY[k]); });
-    liked.forEach(function (j) { if (!liveIsRolling(j)) items.push(icsItemForLive(j)); });
+    // v8.7.4.11 — 내 공고 1탭 저장: 관심·지원 공고 전부(실시간 + 옛 43공고 단위) · 마감 지난 공고·상시 공고는 제외 · 개별 저장은 카드의 '캘린더 저장'
+    var items = [], nw = kstNow();
+    Object.keys(state.statuses).forEach(function (k) {
+      var rec = UNIT_BY_KEY[k]; if (!rec) return;
+      if (isDeadlinePast(rec.posting.deadline.date, rec.posting.deadline.time, nw)) return;
+      items.push(icsItemForUnit(rec));
+    });
+    plannerLikedLive().forEach(function (j) { if (!liveIsRolling(j) && !liveDeadlinePast(j, nw)) items.push(icsItemForLive(j)); });
+    plannerAppliedLive().forEach(function (j) { if (!liveIsRolling(j) && !liveDeadlinePast(j, nw)) items.push(icsItemForLive(j)); });
+    if (!items.length) { showToast('캘린더에 저장할 관심·지원 공고가 없어요'); return null; }
     var ics = buildICS(items);
-    downloadText('nextjob-saved-deadlines-20261225.ics', ics, 'text/calendar');
-    showToast('내 공고 ' + items.length + '건을 캘린더 파일로 저장했어요');
+    downloadText('nextjob-saved-deadlines.ics', ics, 'text/calendar');
+    showToast('관심·지원 공고 ' + items.length + '건을 캘린더 파일로 저장했어요');
     return ics;
   }
   function icsItemForLive(j) {
@@ -5145,7 +5374,7 @@
       date: raw.slice(0, 10),
       time: time,
       title: '[NEXT JOB] ' + (j.org || '') + ' — ' + (j.title || '') + ' 마감',
-      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (emp.text ? ' · ' + emp.text : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 매일 아침 수집 공식 목록(공고 목록 · 원문 확인)',
+      description: '공고 ID ' + j.id + ' · ' + (j.reg || '') + (emp.text ? ' · ' + emp.text : '') + '\n원문: ' + j.url + '\nNEXT JOB 비공개 베타 · 공식 OpenAPI 공고 목록(원문 확인)',
       url: j.url
     };
   }
@@ -5287,8 +5516,14 @@
       starEl.classList.toggle('on', onNow);
       starEl.setAttribute('aria-pressed', onNow ? 'true' : 'false');
       starEl.textContent = onNow ? '★' : '☆';
-      var sN = Object.keys(state.statuses).length + Object.keys(state.liveLikes || {}).length;
-      var sB = $('statusBadge'); if (sB) { sB.hidden = !sN; sB.textContent = String(sN); }
+      updateStatusBadge();
+    }
+    else if (action === 'status-focus') {
+      // v8.7.4.11 — 내 공고 상단 관심·지원·마감 탭: 누르면 그 목록만 · 열린 탭을 다시 누르면 전체
+      var sfv = el.dataset.val || 'all';
+      state.statusFocus = (sfv !== 'all' && state.statusFocus === sfv) ? 'all' : sfv;
+      render();
+      var mstf = $('main'); if (mstf) mstf.scrollTop = 0;
     }
     else if (action === 'home-scan-tab') {
       state.homeScan = (el.dataset.val === 'parsed' || el.dataset.val === 'due') ? el.dataset.val : 'all';
@@ -5300,16 +5535,19 @@
     else if (action === 'home-legacy') { state.homeLegacy = true; render(); var hm1 = $('main'); if (hm1) hm1.scrollTop = 0; }
     else if (action === 'home-scan') { state.homeLegacy = false; state.homePartial = false; render(); var hm2 = $('main'); if (hm2) hm2.scrollTop = 0; }
     else if (action === 'open-live') { openLiveSheet(el.dataset.lid); }
-    else if (action === 'live-like') {
+    else if (action === 'live-like' || action === 'live-apply' || action === 'live-to-applied' || action === 'live-to-saved' || action === 'live-remove') {
       var llid = el.dataset.lid;
-      toggleLiveLike(llid);
+      if (action === 'live-like') toggleLiveLike(llid);
+      else if (action === 'live-apply') toggleLiveApply(llid);
+      else if (action === 'live-to-applied') { setLiveMark(llid, 'applied'); showToast('지원 공고로 이동 ✓'); }
+      else if (action === 'live-to-saved') { setLiveMark(llid, 'saved'); showToast('관심 공고로 내렸어요'); }
+      else if (action === 'live-remove') { setLiveMark(llid, null); showToast('지원 해제'); }
       var sb = $('sheetBackdrop');
-      if (sb && !sb.hidden && $('sheetContent').querySelector('.ps-cta')) {
+      if (sb && !sb.hidden && $('sheetContent') && $('sheetContent').querySelector('.ps-cta')) {
         if (LIVE_PARSED[llid]) openSheet(parsedSheetHtml(llid));
         else if (LIVE_BY_ID[llid]) openSheet(liveDetailSheetHtml(llid));
         // 시트를 다시 그릴 때도 하단 탭 '내 공고' 배지는 바로 갱신
-        var llN = Object.keys(state.statuses).length + Object.keys(state.liveLikes || {}).length;
-        var llB = $('statusBadge'); if (llB) { llB.hidden = !llN; llB.textContent = String(llN); }
+        updateStatusBadge();
       } else render();
     }
     else if (action === 'tip-toggle') { state.tipOpen = state.tipOpen === el.dataset.tip ? null : el.dataset.tip; renderProfile(); }
@@ -5317,7 +5555,7 @@
       var ljpid = el.dataset.pid, ljp = POSTING_BY_ID[ljpid];
       if (ljp) {
         var ljinfo = postingCalInfo(ljp);
-        if (ljinfo.applied.length) { showToast('이미 지원함으로 표시된 공고예요'); }
+        if (ljinfo.applied.length) { showToast('이미 지원 공고로 저장된 공고예요'); }
         else if (ljinfo.saved.length) { ljinfo.saved.forEach(function (u) { setUnitStatus(u.key, null); }); showToast('관심 해제'); render(); }
         else {
           var akeys = plannerAvailKeys(ljp);
@@ -5342,7 +5580,13 @@
     else if (action === 'goto-home') goTab('home');
     else if (action === 'onboarding-skip') skipOnboarding();
     else if (action === 'onboarding-submit') submitOnboarding();
-    else if (action === 'ob-region') { obSel.region = el.dataset.val; renderOnboarding(); }
+    else if (action === 'ob-region') {
+      // v8.7.4.11 — 희망지역 복수 선택(토글) · '상관없음·전국'은 단일 선택
+      var obv = el.dataset.val;
+      if (obv === ONBOARDING_REGION_ALL) { obSel.all = !obSel.all; if (obSel.all) obSel.regions = []; }
+      else { obSel.all = false; toggleArr(obSel.regions, obv); }
+      renderOnboarding();
+    }
     else if (action === 'ob-edu') { obSel.education = el.dataset.val; renderOnboarding(); }
     else if (action === 'ob-cert-none') { if (obSel.none) obSel.none = false; else { obSel.none = true; obSel.certs = []; } renderOnboarding(); }
     else if (action === 'ob-cert') { if (obSel.none) obSel.none = false; toggleArr(obSel.certs, el.dataset.val); renderOnboarding(); }
@@ -5354,17 +5598,23 @@
     else if (action === 'toggle-save') {
       var cur = unitStatus(key);
       setUnitStatus(key, cur === 'saved' ? null : 'saved');
-      showToast(cur === 'saved' ? '관심 저장 해제' : (cur === 'applied' ? '관심 저장으로 변경' : '관심 저장됨 ☆'));
+      showToast(cur === 'saved' ? '관심 해제' : (cur === 'applied' ? '관심 공고로 내렸어요' : '관심 공고로 저장 ☆'));
       render();
     }
     else if (action === 'toggle-apply') {
       var cur2 = unitStatus(key);
       setUnitStatus(key, cur2 === 'applied' ? null : 'applied');
-      showToast(cur2 === 'applied' ? '지원함 표시 해제' : '지원함으로 표시 ✓');
+      showToast(cur2 === 'applied' ? '지원 해제' : '지원 공고로 저장 ✓');
       render();
     }
     else if (action === 'toggle-clear') {
-      setUnitStatus(key, null); showToast('표시 해제'); render();
+      setUnitStatus(key, null); showToast('내 공고에서 뺐어요'); render();
+    }
+    else if (action === 'move-to-applied') {
+      setUnitStatus(key, 'applied'); showToast('지원 공고로 이동 ✓'); render();
+    }
+    else if (action === 'move-to-saved') {
+      setUnitStatus(key, 'saved'); showToast('관심 공고로 내렸어요'); render();
     }
     else if (action === 'open-info') openInfoSheet();
     else if (action === 'open-parsed') { openParsedSheet(el.dataset.lid); }
@@ -5446,6 +5696,18 @@
     }
     else if (action === 'set-gender') { markCustom(); state.profile.gender = el.dataset.val; saveProfile(); render(); }
     else if (action === 'toggle-emp') { markCustom(); toggleArr(state.profile.employment_allowed, el.dataset.val); saveProfile(); render(); }
+    else if (action === 'toggle-region') {
+      // v8.7.4.11 — 희망지역 복수 선택 칩 토글(전남·광주 포함 17개 시·도 각각 독립)
+      var rgVal = el.dataset.val;
+      if (REGION_OPTIONS.indexOf(rgVal) !== -1) {
+        markCustom();
+        var curRegs = profileRegions(state.profile);
+        toggleArr(curRegs, rgVal);
+        state.profile.regions = sanitizeRegionList(curRegs);
+        state.profile.region = state.profile.regions.length ? state.profile.regions[0] : '';
+        saveProfile(); render();
+      }
+    }
     else if (action === 'toggle-region-flex') { markCustom(); state.profile.region_flexible = !state.profile.region_flexible; saveProfile(); render(); }
     else if (action === 'set-disability') { markCustom(); state.profile.disability = el.dataset.val; saveProfile(); render(); }
     else if (action === 'set-veteran') { markCustom(); state.profile.veteran = el.dataset.val; saveProfile(); render(); }
