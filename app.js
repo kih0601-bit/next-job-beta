@@ -142,7 +142,7 @@
     return {
       presetId: 'custom',
       age: null,                                          // 나이는 묻지 않음 → 연령·정년 제한 미확인(내 조건에서 입력)
-      gender: base.gender === '여성' ? '여성' : '남성',     // 137개 표시 단위 전부 성별 무관 → 판정 영향 0
+      gender: null,                                       // v8.7.4.15 — 성별은 묻지 않음 → 미선택 중립(남성/여성 임의 기본값 금지)
       education: EDUS.indexOf(sel.education) !== -1 ? sel.education : (base.education || '대졸'),
       region: REGION_OPTIONS.indexOf(region) !== -1 ? region : '서울',
       regions: regs,
@@ -2400,10 +2400,24 @@
     return Math.max(lo, Math.min(hi, n));
   }
 
+  // v8.7.4.15 — 값이 하나도 없는 빈 저장값(null·{}·전부 공란)은 '조건 설정됨'으로 치지 않는다.
+  function isBlankProfile(p) {
+    if (!p) return true;
+    if (p.age != null || p.experience_years != null) return false;
+    if (p.gender || p.education || p.major) return false;
+    if ((p.regions || []).length || p.region || p.region_flexible) return false;
+    if ((p.employment_allowed || []).length || (p.licenses || []).length) return false;
+    if (p.disability === '있음' || p.veteran === '취업지원대상자') return false;
+    return true;
+  }
   function loadProfileState() {
     var raw = lsGet(LS.PROFILE);
     if (raw) {
-      try { return { profile: sanitizeProfile(JSON.parse(raw)), isSet: true }; } catch (e) { /* fallthrough */ }
+      try {
+        var p = sanitizeProfile(JSON.parse(raw));
+        if (isBlankProfile(p)) return { profile: emptyProfile(), isSet: false };   // v8.7.4.15 — 빈/손상 저장값은 미설정으로
+        return { profile: p, isSet: true };
+      } catch (e) { /* fallthrough */ }
     }
     return { profile: emptyProfile(), isSet: false };
   }
@@ -2472,7 +2486,7 @@
     //   기존 둘 중 하나라도 켜져 있었으면 켜진 것으로 이어받는다.
     showLicenseFact: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
     showProLicense: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
-    homeTrack: (lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1') ? 'license' : 'general',   // 'general' | 'license' (토글 ON일 때만 홈 탭)
+    homeTrack: 'general',   // 'general' | 'license' — v8.7.4.15: 첫 화면은 항상 일반 공고 먼저(면허직 포함 ON이어도 탭은 홈에서 직접 전환)
     licenseCats: loadLicenseCats(),   // v8.7.2 — 면허직 직렬 선택(다중 · 빈 배열 = 전체 면허직)
     liveG: { q: '', src: 'all', reg: 'all', dday: 'all', limit: LIVE_PAGE_SIZE },
     liveL: { q: '', src: 'all', reg: 'all', dday: 'all', rule: 'all', limit: LIVE_PAGE_SIZE },
@@ -2885,7 +2899,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.15" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2916,7 +2930,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.15" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2934,7 +2948,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.15" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -2974,7 +2988,8 @@
     state.showProLicense = on;
     lsSet(LS.LICENSE_FACT, on ? '1' : '0');
     lsSet(LS.PRO_LICENSE, on ? '1' : '0');
-    state.homeTrack = on ? 'license' : 'general';
+    // v8.7.4.15 — 켤 때는 홈 트랙을 건드리지 않는다(홈 첫 화면은 일반 공고 유지 · 탭은 홈에서 직접 전환). 끌 때만 면허직 탭이면 일반으로 복귀.
+    if (!on && state.homeTrack === 'license') state.homeTrack = 'general';
     if (!on && state.filter === 'pro') state.filter = 'all';
     render();
   }
