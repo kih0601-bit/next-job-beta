@@ -1589,40 +1589,78 @@
     }
     return toks;
   }
+  // v8.7.4.22 — 연령 숫자 비교: 힌트(원문에서 뽑은 만 N세/범위 토큰)를 해석해 내 나이와 직접 대조한다.
+  //   · 만 N세 이하 / N세 이하 / 만 N세 미만 → 상한, 만 N세 이상 / N세 이상 → 하한, 만 N~M세 → 범위
+  //   · 상한을 넘으면 '연령 초과 — 만 34세 이하 / 내 나이 36세', 하한에 못 미치면 '연령 미달 — …'
+  //   · 나이 미입력이면 상한이 있을 때만 '확인 필요'(하한만 있으면 판정하지 않음)
+  //   · 고령친화직·시니어근로자는 원문 숫자가 있으면 숫자를 먼저 쓰고, 없을 때만 만 50세 이상 기준
+  function pvAgeHintParse(hint) {
+    var s = String(hint || ''), lo = null, hi = null, hasNum = false;
+    if (!s) return { lo: null, hi: null, hasNum: false };
+    var m, rest = s;
+    // 범위: 만 15~34세 / 15세~34세 / 만 15세 이상~34세 이하 / 15세 ~ 34세
+    var re = /(?:만\s*)?(\d{1,2})\s*세?\s*(?:이상\s*)?[~∼\-–]\s*(?:만\s*)?(\d{1,2})\s*세(?:\s*(?:이하|미만))?/g;
+    while ((m = re.exec(s))) {
+      var a = Number(m[1]), b = Number(m[2]);
+      if (a >= 14 && a < b && b <= 80) {
+        hasNum = true;
+        lo = (lo == null) ? a : Math.max(lo, a);
+        hi = (hi == null) ? b : Math.min(hi, b);
+        rest = rest.split(m[0]).join(' ');
+      }
+    }
+    // 상한: 만 N세 이하 / N세 이하 / 만 N세 미만(미만은 N-1세 이하)
+    re = /(?:만\s*)?(\d{1,2})\s*세\s*(이하|미만)/g;
+    while ((m = re.exec(rest))) {
+      var n = Number(m[1]);
+      if (n >= 14 && n <= 80) {
+        var bound = m[2] === '미만' ? n - 1 : n;
+        hasNum = true;
+        hi = (hi == null) ? bound : Math.min(hi, bound);
+      }
+    }
+    // 하한: 만 N세 이상 / N세 이상
+    re = /(?:만\s*)?(\d{1,2})\s*세\s*이상/g;
+    while ((m = re.exec(rest))) {
+      var k = Number(m[1]);
+      if (k >= 14 && k <= 80) { hasNum = true; lo = (lo == null) ? k : Math.max(lo, k); }
+    }
+    return { lo: lo, hi: hi, hasNum: hasNum };
+  }
+  function pvAgeLabelOf(lo, hi) {
+    if (lo != null && hi != null) return '만 ' + lo + '~' + hi + '세';
+    if (hi != null) return '만 ' + hi + '세 이하';
+    if (lo != null) return '만 ' + lo + '세 이상';
+    return '';
+  }
   function pvAgeHintCheck(hint, profile) {
     var s = String(hint || '');
     if (!s) return null;
     var raw = (profile && profile.age != null && profile.age !== '') ? Number(profile.age) : null;
     var age = (raw != null && isFinite(raw) && raw > 0) ? raw : null;
-    if (/고령친화직|시니어근로자/.test(s)) {
+    var b = pvAgeHintParse(s);
+    var lo = b.lo, hi = b.hi, label = pvAgeLabelOf(lo, hi);
+    var senior = /고령친화직|시니어근로자/.test(s);
+    if (!b.hasNum) {
+      if (!senior) return null;
       if (age == null) return { r: 'need', why: '고령친화직(시니어) 채용 — 만 50세 이상 기준 확인' };
-      return age >= 50 ? { r: 'ok', label: '고령친화직 연령 기준 충족' }
-        : { r: 'fail', label: '고령친화직(시니어) 채용 — 만 50세 이상' };
+      if (age >= 50) return { r: 'ok', label: '고령친화직 연령 기준 충족' };
+      return { r: 'fail', label: '연령 미달 — 고령친화직(시니어) 만 50세 이상 / 내 나이 ' + age + '세' };
     }
-    var lo = null, hi = null, label = '';
-    var m = s.match(/만\s*(\d{1,2})~(\d{1,2})세/);
-    if (m) { lo = Number(m[1]); hi = Number(m[2]); label = '만 ' + lo + '~' + hi + '세'; }
-    else {
-      var mx = s.match(/만\s*(\d{1,2})세\s*이하/);
-      var mn = s.match(/만\s*(\d{1,2})세\s*이상/);
-      if (mx) { hi = Number(mx[1]); label = '만 ' + hi + '세 이하'; }
-      if (mn) { lo = Number(mn[1]); if (!label) label = '만 ' + lo + '세 이상'; }
-    }
-    if (lo == null && hi == null) return null;
     if (age == null) {
       // 나이를 모를 때는 상한(청년 등)만 확인 필요로 둔다 — 하한만 있으면 판정하지 않는다.
       if (hi != null) return { r: 'need', why: '연령 요건(' + label + ') — 나이 입력 필요' };
       return null;
     }
-    if (hi != null && age > hi) return { r: 'fail', label: '연령 요건 ' + label };
-    if (lo != null && age < lo) return { r: 'fail', label: '연령 요건 ' + label };
+    if (hi != null && age > hi) return { r: 'fail', label: '연령 초과 — ' + label + ' / 내 나이 ' + age + '세' };
+    if (lo != null && age < lo) return { r: 'fail', label: '연령 미달 — ' + label + ' / 내 나이 ' + age + '세' };
     return { r: 'ok', label: '연령 요건 ' + label + ' 충족' };
   }
 
   function pvYouthCheck(req, profile, hintUsed) {
     // v8.7.4.19 P1-6 — '청년인턴·체험형 청년'은 청년고용촉진법상 만 34세 이하 대상이 통상이다.
-    //   · 제목·고용형태에 청년인턴이 있는데 나이를 모르면 '지원 가능'이 아니라 확인 필요
-    //   · 나이가 있으면 34세 이하만 충족
+    //   v8.7.4.22 — 나이가 34세를 넘으면 '확인 필요'가 아니라 '✗ 조건 미달'(연령 초과)로 판정한다.
+    //   · 원문에 다른 나이 숫자가 있으면 그 숫자를 우선한다(hintUsed 로 pvAgeHintCheck 결과가 덮음)
     //   · '청년미래센터·가족돌봄청년지원'처럼 청년을 대상자로 돕는 직원 공고는 잡지 않는다.
     if (hintUsed) return null;
     var t = String(req.title || '') + ' ' + (req.job ? (liveEmpOf(req.job).text || '') : '');
@@ -1631,7 +1669,7 @@
     var age = (raw != null && isFinite(raw) && raw > 0) ? raw : null;
     if (age == null) return { r: 'need', why: '청년 인턴(만 34세 이하) — 나이 입력하면 바로 대조' };
     if (age <= 34) return { r: 'ok', label: '청년 연령 기준(만 34세 이하) 충족' };
-    return { r: 'need', why: '청년 인턴(만 34세 이하) — 연령 요건 원문 확인' };
+    return { r: 'fail', label: '연령 초과 — 만 34세 이하 / 내 나이 ' + age + '세' };
   }
 
   function pvChecks(req, profile) {
@@ -1717,9 +1755,13 @@
     var tc = pvTitleTrackCheck(req.title || (req.job && req.job.title) || '', profile);
     if (tc) add('대상 제한', [TIER_STATED, tc.label || tc.why || ''], tc);
     // 연령·특별전형 힌트 (v8.7.4.19 P1-6 — 고령친화직·시니어·만 N세)
+    // v8.7.4.22 — 원문 숫자(상한 포함)가 있으면 그 숫자를 우선하고, 청년인턴 기본 만 34세와 겹쳐 두 줄이 되지 않게 한다.
     var ah = pvAgeHintCheck(req.hint || '', profile);
+    var ahb = pvAgeHintParse(req.hint || '');
+    var ahUpper = ahb.hasNum && ahb.hi != null;
+    var yh = pvYouthCheck(req, profile, !!ah && (ah.r !== 'ok' || ahUpper));
+    if (yh && ah && yh.r === 'ok') yh = null; // 힌트 하한만 있고 청년 기본 기준도 통과 → 연령 줄 하나만
     if (ah) add('연령', [TIER_STATED, String(req.hint || '').slice(0, 40)], ah);
-    var yh = pvYouthCheck(req, profile, !!ah && ah.r !== 'ok');
     if (yh) add('연령', [TIER_STATED, '청년인턴'], yh);
     return checks;
   }
@@ -2451,7 +2493,7 @@
     pvEduItem: pvEduItem, pvExpItem: pvExpItem, pvExpItemResolved: pvExpItemResolved, pvLicItemsResult: pvLicItemsResult, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
     pvCityTokenAt: pvCityTokenAt, pvProvTokenAt: pvProvTokenAt, pvRegionProvs: pvRegionProvs, pvLicUniqItems: pvLicUniqItems,
-    pvSpecialHintTokens: pvSpecialHintTokens, pvAgeHintCheck: pvAgeHintCheck, pvYouthCheck: pvYouthCheck,
+    pvSpecialHintTokens: pvSpecialHintTokens, pvAgeHintParse: pvAgeHintParse, pvAgeLabelOf: pvAgeLabelOf, pvAgeHintCheck: pvAgeHintCheck, pvYouthCheck: pvYouthCheck,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
     orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
@@ -3306,7 +3348,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -3337,7 +3379,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3355,7 +3397,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
