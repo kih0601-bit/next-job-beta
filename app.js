@@ -1633,7 +1633,31 @@
     if (lo != null) return '만 ' + lo + '세 이상';
     return '';
   }
-  function pvAgeHintCheck(hint, profile) {
+  // v8.7.4.23 — 청년(만 34세 이하) 제대군인 병역 연장 예외(제대군인지원에 관한 법률 제16조 · 시행령 제19조).
+  //   · 제대군인은 복무기간만큼 응시연령 상한을 연장한다: 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세(최대 만 37세).
+  //   · 프로필에 병역/복무기간 입력이 없으므로 35~37세는 '확인 필요'(복무기간 확인), 38세 이상은 '연령 초과'로 판정한다.
+  //   · 원문이 연장 예외를 명시적으로 배제하거나 34세가 아닌 상한(35세/36세 등)을 확정한 경우에는 적용하지 않는다.
+  var PV_VETERAN_YOUTH_WHY = '청년 기준 만 34세 이하(제대군인 병역 연장 시 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세, 최대 37세) — 복무기간 확인 필요';
+  function pvVeteranExtExcluded(t) {
+    var s = String(t || '');
+    if (!s) return false;
+    if (/(?:제대군인|병역|복무)[^.。;\n]{0,24}(?:연장|가산|우대)[^.。;\n]{0,16}(?:제외|배제|미적용|불가|없음|하지\s*않)/.test(s)) return true;
+    if (/제대군인[^.。;\n]{0,12}(?:제외|배제|미적용)/.test(s)) return true;
+    return false;
+  }
+  function pvYouthInternReq(req) {
+    var t = String((req && req.title) || '') + ' ' + (req && req.job ? (liveEmpOf(req.job).text || '') : '');
+    return /청년\s*(?:인턴|체험형|구직|일자리)/.test(t) && !/고령|시니어/.test(t);
+  }
+  function pvVeteranYouthCtx(req, hint) {
+    // 청년인턴 통상 기준이거나, 힌트(원문 발췌)에 제대군인 연장 문구가 있으면 제대군인 연장 예외 맥락으로 본다.
+    var s = String(hint || '');
+    var t = String((req && req.title) || '') + ' ' + (req && req.job ? (liveEmpOf(req.job).text || '') : '');
+    if (pvVeteranExtExcluded(t + ' ' + s)) return false;
+    if (pvYouthInternReq(req)) return true;
+    return /제대군인|전역|병역|복무기간/.test(s) && /(?:연장|상한)/.test(s);
+  }
+  function pvAgeHintCheck(hint, profile, veteranYouth) {
     var s = String(hint || '');
     if (!s) return null;
     var raw = (profile && profile.age != null && profile.age !== '') ? Number(profile.age) : null;
@@ -1652,6 +1676,12 @@
       if (hi != null) return { r: 'need', why: '연령 요건(' + label + ') — 나이 입력 필요' };
       return null;
     }
+    // v8.7.4.23 — 청년 만 34세 상한(veteranYouth 맥락)만 제대군인 병역 연장 예외(최대 37세)를 적용한다.
+    if (veteranYouth && hi === 34) {
+      if (age <= 34) return { r: 'ok', label: '연령 요건 ' + label + ' 충족' };
+      if (age <= 37) return { r: 'need', why: '청년 기준 ' + label + '(제대군인 병역 연장 시 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세, 최대 37세) — 복무기간 확인 필요' };
+      return { r: 'fail', label: '연령 초과 — ' + label + '(병역 연장 최대 37세) / 내 나이 ' + age + '세' };
+    }
     if (hi != null && age > hi) return { r: 'fail', label: '연령 초과 — ' + label + ' / 내 나이 ' + age + '세' };
     if (lo != null && age < lo) return { r: 'fail', label: '연령 미달 — ' + label + ' / 내 나이 ' + age + '세' };
     return { r: 'ok', label: '연령 요건 ' + label + ' 충족' };
@@ -1660,7 +1690,9 @@
   function pvYouthCheck(req, profile, hintUsed) {
     // v8.7.4.19 P1-6 — '청년인턴·체험형 청년'은 청년고용촉진법상 만 34세 이하 대상이 통상이다.
     //   v8.7.4.22 — 나이가 34세를 넘으면 '확인 필요'가 아니라 '✗ 조건 미달'(연령 초과)로 판정한다.
+    //   v8.7.4.23 — 제대군인 병역 연장 예외(+1~3세 · 최대 37세): 35~37세는 복무기간 확인 필요, 38세 이상만 조건 미달.
     //   · 원문에 다른 나이 숫자가 있으면 그 숫자를 우선한다(hintUsed 로 pvAgeHintCheck 결과가 덮음)
+    //   · 원문이 제대군인 연장 예외를 명시적으로 배제하면 기존 엄격 기준(35세 이상 조건 미달)을 유지한다.
     //   · '청년미래센터·가족돌봄청년지원'처럼 청년을 대상자로 돕는 직원 공고는 잡지 않는다.
     if (hintUsed) return null;
     var t = String(req.title || '') + ' ' + (req.job ? (liveEmpOf(req.job).text || '') : '');
@@ -1669,7 +1701,9 @@
     var age = (raw != null && isFinite(raw) && raw > 0) ? raw : null;
     if (age == null) return { r: 'need', why: '청년 인턴(만 34세 이하) — 나이 입력하면 바로 대조' };
     if (age <= 34) return { r: 'ok', label: '청년 연령 기준(만 34세 이하) 충족' };
-    return { r: 'fail', label: '연령 초과 — 만 34세 이하 / 내 나이 ' + age + '세' };
+    if (pvVeteranExtExcluded(t)) return { r: 'fail', label: '연령 초과 — 만 34세 이하 / 내 나이 ' + age + '세' };
+    if (age <= 37) return { r: 'need', why: PV_VETERAN_YOUTH_WHY };
+    return { r: 'fail', label: '연령 초과 — 만 34세 이하(병역 연장 최대 37세) / 내 나이 ' + age + '세' };
   }
 
   function pvChecks(req, profile) {
@@ -1756,7 +1790,8 @@
     if (tc) add('대상 제한', [TIER_STATED, tc.label || tc.why || ''], tc);
     // 연령·특별전형 힌트 (v8.7.4.19 P1-6 — 고령친화직·시니어·만 N세)
     // v8.7.4.22 — 원문 숫자(상한 포함)가 있으면 그 숫자를 우선하고, 청년인턴 기본 만 34세와 겹쳐 두 줄이 되지 않게 한다.
-    var ah = pvAgeHintCheck(req.hint || '', profile);
+    // v8.7.4.23 — 청년 만 34세 상한에는 제대군인 병역 연장 예외(+1~3세 · 최대 37세)를 적용한다(청년인턴 통상 기준 · 연장 문구가 있을 때).
+    var ah = pvAgeHintCheck(req.hint || '', profile, pvVeteranYouthCtx(req, req.hint || ''));
     var ahb = pvAgeHintParse(req.hint || '');
     var ahUpper = ahb.hasNum && ahb.hi != null;
     var yh = pvYouthCheck(req, profile, !!ah && (ah.r !== 'ok' || ahUpper));
@@ -2494,6 +2529,7 @@
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
     pvCityTokenAt: pvCityTokenAt, pvProvTokenAt: pvProvTokenAt, pvRegionProvs: pvRegionProvs, pvLicUniqItems: pvLicUniqItems,
     pvSpecialHintTokens: pvSpecialHintTokens, pvAgeHintParse: pvAgeHintParse, pvAgeLabelOf: pvAgeLabelOf, pvAgeHintCheck: pvAgeHintCheck, pvYouthCheck: pvYouthCheck,
+    pvVeteranYouthCtx: pvVeteranYouthCtx, pvYouthInternReq: pvYouthInternReq, pvVeteranExtExcluded: pvVeteranExtExcluded, PV_VETERAN_YOUTH_WHY: PV_VETERAN_YOUTH_WHY,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
     orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
@@ -3348,7 +3384,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -3379,7 +3415,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3397,7 +3433,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.22" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
