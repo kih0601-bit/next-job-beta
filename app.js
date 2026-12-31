@@ -2026,6 +2026,49 @@
     return v.core || '';
   }
 
+  // =====================================================================
+  // v8.7.4.14 — 첫 진입 접근성(토스식 온보딩) 순수 코어
+  // =====================================================================
+  var BADGE_TIPS = {
+    avail: '필수 조건을 모두 통과했어요! 마감 전 바로 확인해 보세요.',
+    check: '공고문에 직접 확인해야 할 애매한 조건이 있어요.',
+    fail: '현재 입력한 조건과 맞지 않는 필수 항목이 있어요.'
+  };
+  function badgeTipText(kind) { return BADGE_TIPS[kind] || ''; }
+  // '내 조건 1분 입력'을 끝냈다고 볼 핵심 조건 — 나이·학력·지역 중 하나라도 입력했으면 true
+  function coreConditionsSet(p) {
+    if (!p) return false;
+    var regs = sanitizeRegionList(p.regions);
+    if (!regs.length && p.region && REGION_OPTIONS.indexOf(p.region) !== -1) regs = [p.region];
+    return (p.age !== null && p.age !== undefined && p.age !== '') || !!p.education || regs.length > 0;
+  }
+  // 3단계 진행 바 상태 — s1 조건 입력 / s2 맞는 공고 확인(결과 봄) / s3 마감 저장(관심·지원 저장)
+  function firstGuideState(profile, guide, ctx) {
+    var g = guide || {}, c = ctx || {};
+    var s1 = coreConditionsSet(profile);
+    var s2 = !!(g.s2 || c.resultsViewed);
+    var s3 = !!(g.s3 || c.hasSaved);
+    var dismissed = !!g.dismissed;
+    var active = !s1 ? 1 : (!s2 ? 2 : (!s3 ? 3 : 0));
+    // 조건 미완료 상태에서만 홈 상단 노출 — 1·2단계 완료 또는 닫기(×) 시 자동 숨김
+    var visible = !dismissed && !(s1 && s2);
+    return { s1: s1, s2: s2, s3: s3, active: active, visible: visible, dismissed: dismissed };
+  }
+  // 0건 원탭 출구 — 지금 사용자를 막고 있는 요인에 해당하는 버튼만 고른다
+  function zeroEscapePlan(profile, filters) {
+    var st = filters || {}, p = profile || {}, out = [];
+    if (st.q) out.push({ key: 'q', label: '검색어 지우기' });
+    if (st.src && st.src !== 'all') out.push({ key: 'src', label: '출처 전체 보기' });
+    if (st.dday && st.dday !== 'all') out.push({ key: 'dday', label: '마감 필터 해제' });
+    if (st.reg && st.reg !== 'all') out.push({ key: 'reg', label: '지역 필터 해제' });
+    var regs = sanitizeRegionList(p.regions);
+    if (!regs.length && p.region) regs = [p.region];
+    if (regs.length && !p.region_flexible) out.push({ key: 'widen', label: '희망 지역 넓히기' });
+    if ((p.employment_allowed || []).length) out.push({ key: 'emp', label: '고용형태 추가' });
+    if (!out.length) out.push({ key: 'profile', label: '내 조건 수정' });
+    return out;
+  }
+
   var Core = {
     AVAILABLE: AVAILABLE, CONDITIONAL: CONDITIONAL, REJECT: REJECT, HOLD: HOLD,
     licChoseong: licChoseong, certQueryIsChoseong: certQueryIsChoseong, certSearchList: certSearchList,
@@ -2069,7 +2112,9 @@
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
     orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
-    followedActiveJobs: followedActiveJobs, followedGapHint: followedGapHint
+    followedActiveJobs: followedActiveJobs, followedGapHint: followedGapHint,
+    badgeTipText: badgeTipText, BADGE_TIPS: BADGE_TIPS, coreConditionsSet: coreConditionsSet,
+    firstGuideState: firstGuideState, zeroEscapePlan: zeroEscapePlan
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -2194,8 +2239,35 @@
     LICENSE_CATS: 'njbeta.licenseCats.v1',     // v8.7.2 면허직 직렬 선택(다중 · 빈 배열 = 전체)
     LIVE_LIKE: 'njbeta.live.like.v1',          // v8.7.3 실시간 공고 ☆ 관심(플래너 · 내 공고 연동)
     LIVE_APPLIED: 'njbeta.live.applied.v1',    // v8.7.4.11 실시간 공고 ✓ 지원(관심↔지원 이동)
-    FOLLOWED_ORGS: 'njbeta.followed_orgs.v1'   // v8.7.4.12 관심 기관(기관 단위 찜) — 정규화 기관명 배열 · 공고 1건 찜(njbeta.live.like.v1)과 분리
+    FOLLOWED_ORGS: 'njbeta.followed_orgs.v1',  // v8.7.4.12 관심 기관(기관 단위 찜) — 정규화 기관명 배열 · 공고 1건 찜(njbeta.live.like.v1)과 분리
+    FIRST_GUIDE: 'njbeta.firstGuide.v1',       // v8.7.4.14 첫 진입 안내(1분 CTA 카드 · 3단계 진행 바) 상태 {s2, s3, dismissed}
+    BADGE_TIPS: 'njbeta.badgeTips.v1'          // v8.7.4.14 판정 배지 첫 탭 1줄 툴팁을 이미 본 배지 종류 {avail, check, fail}
   };
+  // v8.7.4.14 — 첫 진입 안내 · 배지 툴팁 상태 로드/저장
+  function loadFirstGuide() {
+    try {
+      var raw = lsGet(LS.FIRST_GUIDE);
+      if (!raw) return { s2: 0, s3: 0, dismissed: 0 };
+      var o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return { s2: 0, s3: 0, dismissed: 0 };
+      return { s2: o.s2 ? 1 : 0, s3: o.s3 ? 1 : 0, dismissed: o.dismissed ? 1 : 0 };
+    } catch (e) { return { s2: 0, s3: 0, dismissed: 0 }; }
+  }
+  function saveFirstGuide() { lsSet(LS.FIRST_GUIDE, JSON.stringify(state.firstGuide || { s2: 0, s3: 0, dismissed: 0 })); }
+  function loadBadgeTips() {
+    try {
+      var raw = lsGet(LS.BADGE_TIPS);
+      if (!raw) return {};
+      var o = JSON.parse(raw), out = {};
+      if (o && typeof o === 'object') {
+        if (o.avail) out.avail = 1;
+        if (o.check) out.check = 1;
+        if (o.fail) out.fail = 1;
+      }
+      return out;
+    } catch (e) { return {}; }
+  }
+  function saveBadgeTips() { lsSet(LS.BADGE_TIPS, JSON.stringify(state.badgeTips || {})); }
   function loadFollowedOrgs() {
     try {
       var raw = lsGet(LS.FOLLOWED_ORGS);
@@ -2411,7 +2483,10 @@
     openSpecup: {},   // 스펙업 추천 '열리는 공고 보기' 펼침 상태
     feedback: null,     // { key: unitKey|null, memo: string, screenLabel: string }
     infoOpen: false,
-    statusFocus: 'all'  // v8.7.4.11 — 내 공고 상단 탭: 'all' | 'saved'(관심) | 'applied'(지원) | 'past'(마감)
+    statusFocus: 'all',  // v8.7.4.11 — 내 공고 상단 탭: 'all' | 'saved'(관심) | 'applied'(지원) | 'past'(마감)
+    firstGuide: loadFirstGuide(),   // v8.7.4.14 — 첫 진입 안내 상태 {s2, s3, dismissed}
+    badgeTips: loadBadgeTips(),     // v8.7.4.14 — 판정 배지 첫 탭 1줄 툴팁 노출 여부 {avail, check, fail}
+    badgeTipHint: null              // v8.7.4.14 — 화면에 떠 있는 배지 툴팁 {kind, text}
   };
 
   function recomputeVerdicts() {
@@ -2810,7 +2885,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2841,7 +2916,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2859,7 +2934,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.14" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -3182,10 +3257,11 @@
   }
   var TILE_TONE = { '시설': 't-facility', '복지': 't-welfare', '연구': 't-research', '기술': 't-tech', '행정': 't-admin', '교육': 't-edu', '의료': 't-care', '문화': 't-culture', '금융': 't-fin', '운전': 't-tech', '급식': 't-welfare', '일반': 't-admin' };
   function homeBadgeHtml(v) {
+    // v8.7.4.14 — data-badge: 첫 탭 때 1줄 툴팁(배지 종류당 1회 · 홈 카드 안에서만)
     if (!v) return '<span class="vd plain">원문 판독</span>';
-    if (v.status === PV_AVAIL) return '<span class="vd ok">✓ 지원 가능</span>';
-    if (v.status === PV_CHECK) return '<span class="vd chk">? 확인 필요</span>';
-    return '<span class="vd no">✗ 조건 미달</span>';
+    if (v.status === PV_AVAIL) return '<span class="vd ok" data-badge="avail">✓ 지원 가능</span>';
+    if (v.status === PV_CHECK) return '<span class="vd chk" data-badge="check">? 확인 필요</span>';
+    return '<span class="vd no" data-badge="fail">✗ 조건 미달</span>';
   }
   function homeDdayLine(j, d, today) {
     // v8.7.4.2 — 마감(D-DAY / D-N · 날짜)은 '✓ 지원 가능' 배지와 같은 높이·여백·굵기의 빨간 박스 필 배지로.
@@ -3251,6 +3327,58 @@
       + '<span class="follow-hint">' + (followedN ? '찜한 기관 공고는 조건과 상관없이 전부 보여요' : '내 조건에서 가고 싶은 기관을 찜해 보세요') + '</span>'
       + '</div>';
   }
+  // ---------- v8.7.4.14 첫 진입 접근성 — 1분 CTA 카드 · 3단계 진행 바 ----------
+  function guideHasSaved() {
+    return (liveMarkedCount() > 0) || (Object.keys(state.statuses || {}).length > 0);
+  }
+  function updateFirstGuideProgress() {
+    // step 2 '맞는 공고 확인' — 조건을 저장한 사용자가 홈 결과를 보는 순간 완료
+    // step 3 '마감 저장' — 공고를 관심·지원으로 저장한 순간 완료
+    var g = state.firstGuide || (state.firstGuide = { s2: 0, s3: 0, dismissed: 0 });
+    var changed = false;
+    if (coreConditionsSet(state.profile) && !g.s2) { g.s2 = 1; changed = true; }
+    if (!g.s3 && guideHasSaved()) { g.s3 = 1; changed = true; }
+    if (changed) saveFirstGuide();
+    return g;
+  }
+  function firstTimeGuideHtml() {
+    // 조건 미완료(기본 빈 프로필)일 때만 홈 상단에 잠깐 보이는 첫 진입 안내 — 완료·닫기(×) 시 자동 숨김
+    var g = state.firstGuide || { s2: 0, s3: 0, dismissed: 0 };
+    var st = firstGuideState(state.profile, g, { hasSaved: guideHasSaved() });
+    if (!st.visible) return '';
+    var steps = [[1, '조건 입력'], [2, '맞는 공고 확인'], [3, '마감 저장']];
+    var h = [];
+    h.push('<section class="first-guide" id="firstGuide" aria-label="처음 시작 안내">');
+    h.push('<div class="fg-steps" id="homeGuideSteps" role="list">');
+    for (var i = 0; i < steps.length; i++) {
+      var n = steps[i][0], lab = steps[i][1];
+      var done = n === 1 ? st.s1 : (n === 2 ? st.s2 : st.s3);
+      var cls = 'fg-step' + (done ? ' done' : (st.active === n ? ' on' : ''));
+      if (i) h.push('<span class="fg-arrow" aria-hidden="true">→</span>');
+      h.push('<span class="' + cls + '" role="listitem" data-fg-step="' + n + '"' + (st.active === n ? ' aria-current="step"' : '') + '><i class="fg-n">' + (done ? '✓' : n) + '</i> ' + lab + '</span>');
+    }
+    h.push('<button type="button" class="fg-x" data-action="guide-dismiss" aria-label="처음 시작 안내 닫기">✕</button>');
+    h.push('</div>');
+    if (!st.s1) {
+      h.push('<button type="button" class="fg-cta" id="firstCta" data-action="goto-profile">'
+        + '<span class="fg-cta-t">내 조건 1분 입력하고 지원 가능한 공고만 보기 <b aria-hidden="true">→</b></span>'
+        + '<span class="fg-cta-s">나이·학력·지역만 고르면 끝! (입력 즉시 저장돼요)</span></button>');
+    }
+    h.push('</section>');
+    return h.join('');
+  }
+  // ---------- v8.7.4.14 0건 원탭 출구 카드 ----------
+  function zeroEscapeHtml() {
+    var plan = zeroEscapePlan(state.profile, state.liveG);
+    var h = [];
+    h.push('<div class="live-empty zero-escape" id="zeroEscape"><b>조건에 맞는 공고가 없어요</b>'
+      + '<span>조건을 조금만 넓히면 금방 찾을 수 있어요.</span><div class="ze-btns" role="group" aria-label="조건 넓히기">');
+    for (var i = 0; i < plan.length; i++) {
+      h.push('<button type="button" class="ze-btn' + (i === 0 ? ' primary' : '') + '" data-action="zero-escape" data-key="' + esc(plan[i].key) + '">' + esc(plan[i].label) + '</button>');
+    }
+    h.push('</div></div>');
+    return h.join('');
+  }
   function followedCardHtml(j, today) {
     // 관심 기관 보기 카드 — 조건과 무관하게 전부 표시 · 지원 가능이 아니면 부족/확인 조건 1줄
     var d = LIVE_PARSED_DIGEST[j.id] || null;
@@ -3296,7 +3424,8 @@
     if (!followed.length) {
       h.push('<div class="live-empty follow-empty" id="followedEmpty"><b>아직 관심 기관이 없어요</b>'
         + '<span>내 조건에서 가고 싶은 기관을 검색해 찜해 두면, 자격 요건과 상관없이 그 기관 공고를 빠짐없이 모아 보여 드려요.</span>'
-        + '<button type="button" class="act-btn primary" data-action="goto-followed-profile">내 조건에서 관심 기관 추가</button></div>');
+        + '<div class="ze-btns"><button type="button" class="ze-btn primary" data-action="goto-followed-profile">내 조건에서 관심 기관 추가</button>'
+        + '<button type="button" class="ze-btn" data-action="followed-off">관심 기관 해제</button></div></div>');
       h.push('</section>');
       return h.join('');
     }
@@ -3306,8 +3435,10 @@
     h.push('<div class="follow-head"><div class="fh-l"><span class="fh-ic" aria-hidden="true">' + SVG_STAR_ON + '</span><b>관심 기관</b> <span class="fh-n" id="followedTotal">' + fmtNum(total) + '건</span></div>'
       + '<span class="fh-r">' + fmtNum(followed.length) + '곳 찜 · 조건과 상관없이 전부</span></div>');
     if (!total) {
+      // v8.7.4.14 — ★ 관심 기관 필터가 0건일 때 원탭 출구(관심 기관 해제)
       h.push('<div class="live-empty" id="followedEmpty"><b>찜한 기관의 진행 중인 공고가 없어요</b><span>새 공고가 올라오면 여기에 모여요.</span>'
-        + '<button type="button" class="act-btn primary" data-action="goto-followed-profile">관심 기관 관리</button></div>');
+        + '<div class="ze-btns"><button type="button" class="ze-btn primary" data-action="followed-off">관심 기관 해제</button>'
+        + '<button type="button" class="ze-btn" data-action="goto-followed-profile">관심 기관 관리</button></div></div>');
     } else {
       h.push('<div class="live-cards v874-cards" id="followedCards">');
       for (var i = 0; i < shown.length; i++) h.push(followedCardHtml(shown[i], today));
@@ -3417,12 +3548,16 @@
       h.push('<div class="scan-counts" id="homeVerdictCounts">지원 가능 <b>' + nA + '</b> · 확인 필요 <b>' + nC + '</b>' + (nF > 0 ? ' · 조건 미달 ' + nF + '건은 기본 목록에서 숨김' : '') + '</div>');
     }
     if (!shown.length) {
-      var emptyMsg;
-      if (state.profileSet && !state.homePartial) emptyMsg = '조건을 넓히거나 내 조건을 바꿔 보세요. 조건 미달 공고는 기본 목록에서 숨겨요.';
-      else if (hasFilter) emptyMsg = '검색어·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.';
-      else emptyMsg = '표시할 공고가 없어요.';
-      h.push('<div class="live-empty"><b>조건에 맞는 공고가 없어요</b><span>' + emptyMsg + '</span>'
-        + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</div>');
+      if (state.profileSet && !state.homePartial) {
+        // v8.7.4.14 — 0건일 때 원탭 출구 카드(지금 막고 있는 요인에 맞는 버튼만)
+        h.push(zeroEscapeHtml());
+      } else {
+        var emptyMsg;
+        if (hasFilter) emptyMsg = '검색어·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.';
+        else emptyMsg = '표시할 공고가 없어요.';
+        h.push('<div class="live-empty"><b>조건에 맞는 공고가 없어요</b><span>' + emptyMsg + '</span>'
+          + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</div>');
+      }
     } else {
       h.push('<div class="live-cards v874-cards" id="liveGCards">');
       for (var k = 0; k < shown.length; k++) h.push(state.homePartial ? homePartialCardHtml(shown[k], today) : homeCardHtml(shown[k], today));
@@ -3544,6 +3679,8 @@
         return;
       }
     }
+    // v8.7.4.14 — 첫 진입 접근성: 조건이 비어 있을 때만 1분 CTA 카드 + 3단계 진행 바(완료·닫기 시 자동 숨김 · 레거시 보기 제외)
+    if (!state.homeLegacy) { updateFirstGuideProgress(); h.push(firstTimeGuideHtml()); }
     h.push(state.homeLegacy ? renderLegacyHome(today) : renderLiveScanSection(today, now));
     el.innerHTML = h.join('');
   }
@@ -4811,7 +4948,7 @@
     h.push(renderFollowedOrgSectionHtml());
 
     // 고용형태
-    h.push('<div class="sec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips emp-chips-6">');
+    h.push('<div class="sec" id="empSec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips emp-chips-6">');
     EMP_FAMILIES.forEach(function (f) {
       var on = (p.employment_allowed || []).indexOf(f) !== -1;
       h.push('<button type="button" class="chip' + (on ? ' active' : '') + '" data-action="toggle-emp" data-val="' + f + '">' + f + '</button>');
@@ -5198,6 +5335,49 @@
     t.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 2300);
+  }
+
+  // ---------- v8.7.4.14 판정 배지 첫 탭 1줄 툴팁 ----------
+  // 배지 종류(지원 가능 · 확인 필요 · 조건 미달)마다 딱 1번만 — 배지 바로 위에 띄우고 탭/3.2초 뒤 사라짐(카드 열기 방해 0 · pointer-events:none)
+  var badgeTipTimer = null;
+  function hideBadgeTipHint() {
+    var el = document.getElementById('badgeTipHint');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    state.badgeTipHint = null;
+    if (badgeTipTimer) { clearTimeout(badgeTipTimer); badgeTipTimer = null; }
+  }
+  function showBadgeTipHint(kind, anchorEl) {
+    var txt = badgeTipText(kind);
+    if (!txt) return false;
+    hideBadgeTipHint();
+    var el = document.createElement('div');
+    el.id = 'badgeTipHint';
+    el.className = 'badge-tip-hint';
+    el.setAttribute('role', 'status');
+    el.textContent = txt;
+    document.body.appendChild(el);
+    var r = (anchorEl && anchorEl.getBoundingClientRect) ? anchorEl.getBoundingClientRect() : null;
+    var vw = window.innerWidth || 390, vh = window.innerHeight || 844;
+    var w = el.offsetWidth || 260, hh = el.offsetHeight || 34;
+    var left = r ? (r.left + r.width / 2 - w / 2) : (vw - w) / 2;
+    if (left < 8) left = 8;
+    if (left + w > vw - 8) left = vw - 8 - w;
+    var top = r ? (r.top - hh - 8) : 60;
+    if (top < 8) top = r ? (r.bottom + 8) : 60;
+    if (top + hh > vh - 8) top = Math.max(8, vh - hh - 8);
+    el.style.left = Math.round(left) + 'px';
+    el.style.top = Math.round(top) + 'px';
+    state.badgeTipHint = { kind: kind, text: txt };
+    badgeTipTimer = setTimeout(function () { hideBadgeTipHint(); }, 3200);
+    return true;
+  }
+  function maybeShowBadgeTip(kind, anchorEl) {
+    if (!kind || !badgeTipText(kind)) return false;
+    var seen = state.badgeTips || (state.badgeTips = {});
+    if (seen[kind]) return false;   // 이미 본 배지 종류는 다시 안 띄운다
+    seen[kind] = 1;
+    saveBadgeTips();
+    return showBadgeTipHint(kind, anchorEl);
   }
 
   // ---------- 시트 (기준 보기 / 피드백) ----------
@@ -5779,6 +5959,10 @@
 
   // ---------- 이벤트 ----------
   document.addEventListener('click', function (e) {
+    // v8.7.4.14 — 판정 배지(지원 가능/확인 필요/조건 미달) 첫 탭 → 1줄 툴팁(배지 종류당 1회 · 흐름은 그대로 카드 열림)
+    var bdgTipEl = e.target && e.target.closest ? e.target.closest('[data-badge]') : null;
+    if (bdgTipEl) maybeShowBadgeTip(bdgTipEl.getAttribute('data-badge'), bdgTipEl);
+    else if (state.badgeTipHint) hideBadgeTipHint();
     var el = e.target.closest ? e.target.closest('[data-action]') : null;
     if (!el) {
       var tabBtn = e.target.closest ? e.target.closest('.tab') : null;
@@ -5923,6 +6107,34 @@
     else if (action === 'apply-special-preset') { applyPresetById(SPECIAL_PRESET_ID); }
     else if (action === 'goto-profile') goTab('profile');
     else if (action === 'goto-home') goTab('home');
+    else if (action === 'guide-dismiss') {
+      // v8.7.4.14 — 첫 진입 안내 ✕ 닫기 → localStorage 저장(다시 안 뜸)
+      var gd = state.firstGuide || (state.firstGuide = { s2: 0, s3: 0, dismissed: 0 });
+      gd.dismissed = 1; saveFirstGuide(); render();
+    }
+    else if (action === 'followed-off') {
+      // v8.7.4.14 — ★ 관심 기관 필터 해제(0건일 때 원탭 출구)
+      state.followedOnly = false; render();
+      var mzf = $('main'); if (mzf) mzf.scrollTop = 0;
+    }
+    else if (action === 'zero-escape') {
+      // v8.7.4.14 — 0건 원탭 출구: 지금 막고 있는 필터/조건을 바로 조정
+      var zk = el.dataset.key;
+      if (zk === 'q') { state.liveG.q = ''; state.liveG.limit = LIVE_PAGE_SIZE; render(); }
+      else if (zk === 'src') { state.liveG.src = 'all'; state.liveG.limit = LIVE_PAGE_SIZE; render(); }
+      else if (zk === 'reg') { state.liveG.reg = 'all'; state.liveG.limit = LIVE_PAGE_SIZE; render(); }
+      else if (zk === 'dday') { state.liveG.dday = 'all'; state.liveG.limit = LIVE_PAGE_SIZE; render(); }
+      else if (zk === 'widen') {
+        markCustom(); state.profile.region_flexible = true; saveProfile(); render();
+        showToast('지역 무관(전국 지원)으로 넓혔어요');
+      }
+      else if (zk === 'emp') {
+        goTab('profile');
+        var zeEmp = $('empSec');
+        if (zeEmp && zeEmp.scrollIntoView) { try { zeEmp.scrollIntoView({ block: 'start' }); } catch (eze) { /* noop */ } }
+      }
+      else if (zk === 'profile') goTab('profile');
+    }
     else if (action === 'onboarding-skip') skipOnboarding();
     else if (action === 'onboarding-submit') submitOnboarding();
     else if (action === 'ob-region') {

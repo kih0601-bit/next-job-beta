@@ -1586,3 +1586,32 @@ details.acc > .acc-b{padding:0 13px 12px; border-top:1px solid var(--line-soft);
 /* 면허직 포함은 내 조건 맨 아래라 ? 말풍선을 위쪽으로 열어 하단 잘림 방지 */
 .license-unified-sec .tip-bubble{top:auto; bottom:calc(100% + 9px);}
 .license-unified-sec .tip-bubble::before{top:auto; bottom:-5px;}
+
+/* ============================================================
+   v8.7.4.14 — 첫 진입 접근성 (토스식 온보딩)
+   ① 1분 CTA 카드 ② 3단계 진행 바 ③ 판정 배지 첫 탭 1줄 툴팁 ④ 0건 원탭 출구
+   ============================================================ */
+.first-guide{margin:10px 14px 0; display:flex; flex-direction:column; gap:8px; animation:njGuideIn 240ms cubic-bezier(0.22,1,0.36,1);}
+@keyframes njGuideIn{from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);}}
+.fg-steps{display:flex; align-items:center; gap:4px; padding:0 2px; font-size:11px; font-weight:700; letter-spacing:-0.02em; color:var(--faint); white-space:nowrap; min-width:0;}
+.fg-step{display:inline-flex; align-items:center; gap:4px; min-width:0;}
+.fg-n{display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; border-radius:50%; background:var(--fill); color:var(--muted); font-size:10px; font-weight:800; font-style:normal; flex:none;}
+.fg-step.on{color:#2563EB; font-weight:800;}
+.fg-step.on .fg-n{background:#2563EB; color:#fff;}
+.fg-step.done{color:var(--sub);}
+.fg-step.done .fg-n{background:var(--blue-soft); color:#2563EB;}
+.fg-arrow{color:#C3CAD4; font-size:10px; font-weight:700; flex:none;}
+.fg-x{margin-left:auto; flex:none; width:22px; height:22px; border-radius:50%; border:0; background:var(--fill); color:var(--muted); font-size:10px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; padding:0; line-height:1;}
+.fg-cta{display:flex; flex-direction:column; align-items:flex-start; gap:3px; width:100%; text-align:left; padding:13px 15px; border-radius:16px; border:1px solid #CFE0FA; background:linear-gradient(180deg,#F3F7FF 0%, #EAF1FF 100%); color:var(--ink); cursor:pointer;}
+.fg-cta-t{font-size:14px; font-weight:800; letter-spacing:-0.025em; color:#1D4ED8; line-height:1.32; word-break:keep-all;}
+.fg-cta-t b{font-weight:800;}
+.fg-cta-s{font-size:11px; font-weight:600; color:var(--sub); letter-spacing:-0.01em; line-height:1.4;}
+.fg-cta:active{transform:scale(.99);}
+/* 판정 배지 첫 탭 1줄 툴팁 — 뷰포트 위에 뜨는 말풍선(탭 통과 · 카드 열기 방해 0) */
+.badge-tip-hint{position:fixed; z-index:130; max-width:calc(100vw - 24px); width:max-content; padding:9px 13px; border-radius:12px; background:#191F28; color:#fff; font-size:12px; font-weight:600; line-height:1.4; letter-spacing:-0.01em; text-align:center; box-shadow:0 10px 26px -8px rgba(25,31,40,.5); pointer-events:none; animation:njGuideIn 160ms ease; word-break:keep-all;}
+.vd[data-badge]{cursor:pointer;}
+/* 0건 원탭 출구 */
+.zero-escape{padding:20px 14px; gap:6px;}
+.zero-escape .ze-btns, .live-empty .ze-btns{display:flex; flex-wrap:wrap; justify-content:center; gap:7px; margin-top:8px;}
+.ze-btn{height:36px; padding:0 14px; border-radius:999px; border:1px solid var(--line); background:var(--white); color:var(--sub); font-size:12.5px; font-weight:700; letter-spacing:-0.02em; white-space:nowrap; cursor:pointer;}
+.ze-btn.primary{background:#2563EB; border-color:#2563EB; color:#fff; font-weight:800;}
