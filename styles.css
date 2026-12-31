@@ -99,7 +99,8 @@ h1,h2,h3,p{margin:0;}
 .setup-pill .sp-arrow{font-size:calc(12px * var(--fs)); font-weight:700; color:var(--blue); line-height:1; opacity:.75;}
 
 /* ---------- summary ---------- */
-.summary{display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin:12px 14px 0;}
+/* v8.7.4.21 #37747 — 보류 탭 제거로 3칸(지원 가능 · 조건부 · 불가) */
+.summary{display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin:12px 14px 0;}
 .sum-cell{
   border:1px solid var(--line); border-radius:16px; padding:12px 4px 10px; display:flex; flex-direction:column; align-items:center; gap:1px;
   background:var(--white); transition:border-color 180ms ease, background-color 180ms ease, transform 120ms ease;

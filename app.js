@@ -1168,33 +1168,47 @@
     return { r: 'need' };
   }
   function pvTextTrunc(t) { return /…$/.test(String(t || '')); }   // 다이제스트 요건 텍스트가 길이 제한으로 잘린 경우 → 미달 단정 금지
+  // v8.7.4.21 — 시우님 확정 원칙(#37703): 조건을 1개라도 입력했으면(맞춤 조건) 비워 둔 학력·경력·자격증은 '없음'으로 계산한다.
+  //   · 조건이 하나도 없는 빈 프로필이면 종전처럼 판정하지 않는다(전체 공고 보기).
+  //   · 나이·지역·성별·장애/보훈은 이 엄격 기준을 적용하지 않는다(과잉 탈락 금지).
+  var PV_MISSING_LABEL = {
+    edu: '학력 미입력 — 무관 공고만 표시',
+    exp: '경력 미입력 — 신입·무관 공고만 표시',
+    lic: '필수 자격증 미보유'
+  };
+  function pvStrictMissing(profile) { return !!(profile && !isBlankProfile(profile)); }
   function pvEduItem(text, profile) {
     var alts = String(text || '').split(/\s*또는\s*|\s*\/\s*/);
     var anyOk = null, need = null, fail = null;
     var myRank = pvEduRank(String(profile.education || ''));
-    var eduBlank = myRank === 0;   // v8.7.4: 학력을 입력하지 않았으면(빈 내 조건) 미달이 아니라 확인 필요
+    var eduBlank = myRank === 0;
+    var strictEdu = eduBlank && pvStrictMissing(profile);   // v8.7.4.21 — 일부만 입력했으면 학력 미입력 = 없음(학력 제한 공고는 조건 미달)
     var myMajor = String(profile.major || '');
     for (var i = 0; i < alts.length; i++) {
       var a = pvEduAlt(alts[i], profile);
       if (a.r === 'ok') { if (!anyOk) anyOk = a; continue; }
       if (a.r === 'need') { if (!need) need = { why: a.major ? '전공 요건 — 원문 확인' : '학력 요건 — 원문 확인' }; continue; }
-      // threshold
+      // threshold — 학력 제한이 명시된 대안
+      if (eduBlank) {
+        if (strictEdu) { if (!fail) fail = { label: PV_MISSING_LABEL.edu, missing: true }; continue; }
+        if (a.major && !myMajor) { if (!need) need = { why: '전공 요건 — 원문 확인', major: true }; continue; }
+        if (!need) need = { why: '학력 미입력' };
+        continue;
+      }
       if (a.major && !myMajor) { if (!need) need = { why: '전공 요건 — 원문 확인', major: true }; continue; }
       if (a.upper != null) {
-        if (myRank && myRank <= a.upper) { if (!anyOk) anyOk = { label: a.label }; }
-        else if (eduBlank) { if (!need) need = { why: '학력 미입력' }; }
+        if (myRank <= a.upper) { if (!anyOk) anyOk = { label: a.label }; }
         else if (!fail) fail = { label: a.label, needRank: a.needRank };
         continue;
       }
       if (myRank >= a.rank) { if (!anyOk) anyOk = { label: a.label }; }
-      else if (eduBlank) { if (!need) need = { why: '학력 미입력' }; }
       else if (!fail) fail = { label: a.label, needRank: a.rank };
     }
     if (anyOk) return { r: 'ok', label: anyOk.any ? '무관' : (anyOk.label || '충족') };
     if (need && !fail) return { r: 'need', why: need.why };
     if (eduBlank && !fail) return { r: 'need', why: '학력 미입력' };
     if (fail && pvTextTrunc(text)) return { r: 'need', why: '학력 요건 일부만 확인 — 원문 확인' };
-    if (fail) return { r: 'fail', label: fail.label, needRank: fail.needRank, myRank: myRank };
+    if (fail) return { r: 'fail', label: fail.label, needRank: fail.needRank, myRank: myRank, missing: !!fail.missing };
     return { r: 'need', why: '학력 요건 — 원문 확인' };
   }
 
@@ -1234,7 +1248,11 @@
     var it = pvExpItem(text);
     if (it.r !== 'threshold') return it;
     var have = profile.experience_years;
-    if (have == null || have === '') return { r: 'need', why: '경력 미입력' };
+    if (have == null || have === '') {
+      // v8.7.4.21 — 일부만 입력한 프로필: 경력 미입력 = 없음 → 명시된 경력 요구(1년·3년·7~10년+ 등)는 조건 미달
+      if (pvStrictMissing(profile)) return { r: 'fail', missing: true, label: PV_MISSING_LABEL.exp };
+      return { r: 'need', why: '경력 미입력' };
+    }
     var haveN = Number(have) || 0;
     var mine = (Math.round(it.minY * 10) / 10) + '년 이상';
     if (haveN >= it.minY) return { r: 'ok', label: it.minY < 1 ? Math.round(it.minY * 12) + '개월 이상 충족' : mine + ' 충족', years: it.minY };
@@ -1392,17 +1410,21 @@
   function pvLicItemsResult(items, profile, units) {
     // v8.7.4.19 P0-3 — ① 같은 문구 중복 제거 후 개수를 센다 ② 고유 항목이 1개면 units가 커도 perUnit 금지
     //   ③ 모든 고유 항목이 명확히 미달이고 OR·택1 단서가 없으면 fail(예: 방사선사 1항목·3직무 → 조건 미달)
+    // v8.7.4.21 — 일부만 입력한 프로필에서 자격증이 비어 있으면 '필수 자격증 미보유'로 조건 미달(확인 필요 아님)
     items = pvLicUniqItems(items);
+    var missingLic = pvStrictMissing(profile) && !((profile && profile.licenses) || []).length;
     var oks = [], miss = [], needWhy = '', trunc = false;
     for (var i = 0; i < items.length; i++) {
       var t = items[i];
       var c = pvLicItemCheck(t, profile.licenses || []);
       if (c.r === 'any') return { r: 'ok', any: true, label: '자격 제한 없음' };
+      if (missingLic) { miss.push(t); continue; }
       if (c.r === 'ok') oks.push(c.matched || '');
       else if (c.r === 'need') { if (!needWhy) needWhy = '복수 필수 자격 요건 — 원문 확인'; }
       else miss.push(t);
       if (pvTextTrunc(t)) trunc = true;
     }
+    if (missingLic && miss.length) return { r: 'fail', missing: true, label: PV_MISSING_LABEL.lic };
     var multi = items.length >= 2;               // 직무별(단위별) 택1 구조를 따질 수 있는 건 항목이 2개 이상일 때뿐
     if (oks.length && !miss.length && !needWhy) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
     if (oks.length) {
@@ -1616,7 +1638,7 @@
     // req = { edu:[tier,text], exp:[…], lic:[…], reg:[…], units } · profile = 내 조건
     var checks = [];
     function add(key, fld, res) {
-      checks.push({ key: key, tier: fld[0], text: fld[1], r: res.r, label: res.label || '', why: res.why || '', match: res.matched || '', perUnit: !!res.perUnit, minY: res.minY, needY: res.needY, needRank: res.needRank });
+      checks.push({ key: key, tier: fld[0], text: fld[1], r: res.r, label: res.label || '', why: res.why || '', match: res.matched || '', perUnit: !!res.perUnit, minY: res.minY, needY: res.needY, needRank: res.needRank, missing: !!res.missing });
     }
     // 학력
     (function () {
@@ -1625,7 +1647,7 @@
       if (f[0] === TIER_DIRECT || !f[1]) return add('학력', f, { r: 'need', why: '학력 원문 확인 필요' });
       var items = pvSplit(f[1]), oks = 0, fails = [], needs = [];
       for (var i = 0; i < items.length; i++) { var r = pvEduItem(items[i], profile); if (r.r === 'ok') oks++; else if (r.r === 'fail') fails.push(r); else needs.push(r); }
-      if (fails.length && oks === 0) add('학력', f, { r: 'fail', needRank: fails[0].needRank, label: fails[0].needRank ? ({ 3: '고졸', 4: '전문대졸', 5: '학사', 6: '석사', 7: '박사' })[fails[0].needRank] + ' 이상' : fails[0].label });
+      if (fails.length && oks === 0) add('학력', f, { r: 'fail', needRank: fails[0].needRank, missing: !!fails[0].missing, label: fails[0].needRank ? ({ 3: '고졸', 4: '전문대졸', 5: '학사', 6: '석사', 7: '박사' })[fails[0].needRank] + ' 이상' : fails[0].label });
       else if (fails.length && oks > 0) add('학력', f, { r: 'need', why: '직무별 학력 요건 상이 — 직무 선택 후 대조' });
       else if (needs.length) add('학력', f, { r: 'need', why: needs[0].why || '학력 요건 — 원문 확인' });
       else add('학력', f, { r: 'ok', label: oks ? (function () { var it = pvSplit(f[1])[0]; return ''; })() : '' });
@@ -1651,12 +1673,14 @@
           return add('경력', f, { r: 'fail', needY: sinfo.min, label: '고경력 ' + sinfo.min + '년 이상 필요' });
         }
         if (have0 == null || have0 === '') {
+          // v8.7.4.21 — 일부만 입력한 프로필: 경력 미입력 = 없음 → 고경력 요구도 조건 미달
+          if (pvStrictMissing(profile)) return add('경력', f, { r: 'fail', missing: true, needY: sinfo.min, label: PV_MISSING_LABEL.exp });
           return add('경력', f, { r: 'need', why: '경력 미입력 · ' + pvSeniorLabel(sinfo) });
         }
       }
       var items = pvSplit(f[1]), oks = 0, fails = [], needs = [];
       for (var i = 0; i < items.length; i++) { var r = pvExpItemResolved(items[i], profile); if (r.r === 'ok') oks++; else if (r.r === 'fail') fails.push(r); else needs.push(r); }
-      if (fails.length && oks === 0) add('경력', f, { r: 'fail', needY: fails[0].needY, label: fails[0].label + ' 필요' });
+      if (fails.length && oks === 0) add('경력', f, { r: 'fail', needY: fails[0].needY, missing: !!fails[0].missing, label: fails[0].missing ? fails[0].label : (fails[0].label + ' 필요') });
       else if (fails.length && oks > 0) add('경력', f, { r: 'need', why: '직무별 경력 요건 상이 — 직무 선택 후 대조' });
       else if (needs.length) add('경력', f, { r: 'need', why: needs[0].why || '경력 요건 — 원문 확인' });
       else add('경력', f, { r: 'ok', label: '경력 충족' });
@@ -1724,7 +1748,8 @@
       var oFails = pvHardFirst(fails);
       for (i = 0; i < oFails.length; i++) {
         var fc = oFails[i];
-        if (fc.key === '학력') cores.push('학력 미달 — ' + (fc.label || '학력') + ' 필요');
+        if (fc.missing) cores.push(fc.label || '필수 조건 미입력');
+        else if (fc.key === '학력') cores.push('학력 미달 — ' + (fc.label || '학력') + ' 필요');
         else if (fc.key === '경력') cores.push('경력 부족 — ' + (fc.label || '경력 필요'));
         else if (fc.key === '필수 자격증') cores.push('자격증 미보유 — ' + (fc.label || '필수 자격증'));
         else if (fc.key === '지역') cores.push(fc.label || '지역 불일치');
@@ -2422,6 +2447,7 @@
     parsedRecordUnclean: parsedRecordUnclean, parsedFieldTier: parsedFieldTier, parsedFieldNote: parsedFieldNote,
     parsedConfirmedCount: parsedConfirmedCount, parsedQualityPass: parsedQualityPass,
     pvDigestReq: pvDigestReq, pvRecordReq: pvRecordReq, pvVerdict: pvVerdict, pvFactLine: pvFactLine,
+    pvStrictMissing: pvStrictMissing, PV_MISSING_LABEL: PV_MISSING_LABEL, isBlankProfile: isBlankProfile,
     pvEduItem: pvEduItem, pvExpItem: pvExpItem, pvExpItemResolved: pvExpItemResolved, pvLicItemsResult: pvLicItemsResult, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
     pvCityTokenAt: pvCityTokenAt, pvProvTokenAt: pvProvTokenAt, pvRegionProvs: pvRegionProvs, pvLicUniqItems: pvLicUniqItems,
@@ -2931,7 +2957,10 @@
     if (isProUnit(u)) return false;   // 전문면허직은 지원 가능/조건부/불가/보류 필터에 섞지 않는다
     var v = state.verdicts[u.key];
     if (!v) return false;
-    return verdictTone(v.status) === filter;
+    var tone = verdictTone(v.status);
+    // v8.7.4.21 #37747 — '보류' 탭 제거: 판정 보류(R0) 단위는 조건부(확인 필요)에 흡수한다
+    if (filter === 'cond') return tone === 'cond' || tone === 'hold';
+    return tone === filter;
   }
 
   function countsForShown() {
@@ -3277,7 +3306,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -3308,7 +3337,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3326,7 +3355,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.21" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -4196,6 +4225,9 @@
     // v8.7.3 계층화 — 기존 '원문 판정 완료 43공고 · 내 조건 맞춤 판정 · 스펙업 추천' 화면 그대로 보존(정보 삭제 0%)
     var isSet = state.profileSet;
     var c = countsForShown();
+    // v8.7.4.21 #37747 — '보류' 탭 제거: 보류(R0) 단위는 조건부(확인 필요)로 흡수해 3칸(지원 가능·조건부·불가)만 표시
+    if (state.filter === 'hold') state.filter = 'cond';
+    var condN = c.cond + c.hold;
     var h = [];
     var nwLegacy = kstNow();
 
@@ -4213,9 +4245,8 @@
     var filters = [
       { k: 'all', label: '전체', n: c.total },
       { k: 'avail', label: '지원 가능', n: c.avail },
-      { k: 'cond', label: '조건부', n: c.cond },
-      { k: 'reject', label: '지원 불가', n: c.reject },
-      { k: 'hold', label: '보류', n: c.hold }
+      { k: 'cond', label: '조건부', n: condN },
+      { k: 'reject', label: '지원 불가', n: c.reject }
     ];
     if (state.showProLicense) filters.push({ k: 'pro', label: '전문면허', n: c.pro });
     filters.push({ k: 'saved', label: '저장', n: c.saved });
@@ -4234,7 +4265,7 @@
     } else {
       if (!state.showLicenseFact) h.push(renderLiveBanner(false));
       h.push('<div class="summary">');
-      [['avail', '지원 가능', c.avail], ['cond', '조건부', c.cond], ['reject', '불가', c.reject], ['hold', '보류', c.hold]].forEach(function (x) {
+      [['avail', '지원 가능', c.avail], ['cond', '조건부', condN], ['reject', '불가', c.reject]].forEach(function (x) {
         h.push('<button type="button" class="sum-cell ' + x[0] + (state.filter === x[0] ? ' active' : '') + '" data-action="set-filter" data-filter="' + x[0] + '">'
           + '<span class="num">' + x[2] + '</span><span class="lbl">' + x[1] + '</span></button>');
       });
@@ -5334,7 +5365,7 @@
   //   v8.7.4.4 — 제목 옆 괄호 숫자 '(611)' 제거(직렬 칩·? 도움말·토글 동작은 그대로)
   function tipHtml(key, text, small) {
     var open = state.tipOpen === key;
-    var tipLab = { lic: '면허직 포함 설명', org: '관심 기관 설명', cert: '자격증 설명', specup: '스펙업 추천 설명' }[key] || '설명';
+    var tipLab = { lic: '면허직 포함 설명', org: '관심 기관 설명', cert: '자격증 설명', specup: '스펙업 추천 설명', cond: '미입력 항목 계산 기준 설명' }[key] || '설명';
     return '<span class="tip-wrap' + (open ? ' open' : '') + '"><button type="button" class="q-mark" data-action="tip-toggle" data-tip="' + key + '" aria-label="' + tipLab + '" aria-expanded="' + (open ? 'true' : 'false') + '">?</button>'
       + '<span class="tip-bubble" role="tooltip" id="tip-' + key + '">' + text + (small ? '<small>' + small + '</small>' : '') + '</span></span>';
   }
@@ -5435,7 +5466,7 @@
     var el = $('screen-profile');
     var p = state.profile;
     var h = [];
-    h.push('<div class="page-head"><h1>내 조건</h1><p>바꾸면 홈의 공고 판정이 바로 바뀌어요.</p></div>');
+    h.push('<div class="page-head"><h1>내 조건' + tipHtml('cond', '일부만 입력하면 비워 둔 학력·경력·자격증은 \'없음\'으로 계산해요.<br><br>예: 지역만 입력하고 학력을 비워 두면 학력 제한(고졸·학사·석사 이상) 공고는 조건 미달로 빠지고, 학력 무관 공고만 보여요.<br><br>조건을 하나도 입력하지 않으면 전체 공고를 보여줘요. 나이·지역은 비워 두어도 조건 미달로 빠지지 않아요.') + '</h1><p>바꾸면 홈의 공고 판정이 바로 바뀌어요.</p></div>');
     // v8.7.4.13 — '면허직 포함' 토글은 다른 조건 섹션 뒤(내 조건 맨 아래)로 이동 · '예시로 체험' 카드는 제거
     if (!state.profileSet) {
       // v8.7.4 — 빈 상태로 시작: 예시 값 자동 채움 금지(내 정보 오인 방지)
@@ -5452,14 +5483,14 @@
       + '<div class="fhint">비워두면 연령·정년 요건은 확인 필요로 표시</div></div>'
       + '<div class="field"><div class="flabel"><b>경력 (년)</b>' + rqChip('선택') + '</div>'
       + '<input class="num-input" type="number" inputmode="numeric" min="0" max="60" step="1" data-field="experience_years" placeholder="직접 입력" value="' + esc(p.experience_years == null ? '' : p.experience_years) + '">'
-      + '<div class="fhint">비워두면 경력 요건은 확인 필요로 표시</div></div></div>');
+      + '<div class="fhint">비워두면 경력 없음으로 계산 — 경력 요구 공고는 조건 미달</div></div></div>');
     h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('선택') + '</div><div class="seg">'
       + ['남성', '여성'].map(function (g) { return '<button type="button" class="' + (p.gender === g ? 'on' : '') + '" data-action="set-gender" data-val="' + g + '">' + g + '</button>'; }).join('')
       + '</div><div class="fhint">비워두면 성별 제한 문구만 확인 필요로 표시</div></div>');
     h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('선택') + '</div>'
       + '<select class="sel-input" data-field="education"><option value=""' + (!p.education ? ' selected' : '') + '>학력 선택</option>' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
-      + '<div class="fhint">비워두면 학력 요건은 확인 필요로 표시</div></div>');
-    h.push('<div class="fhint cond-hint">입력한 값은 바로 저장돼요 · 비워 둔 항목은 확인 필요로 표시돼요</div>');
+      + '<div class="fhint">비워두면 학력 없음으로 계산 — 학력 제한 공고는 조건 미달</div></div>');
+    h.push('<div class="fhint cond-hint">입력한 값은 바로 저장돼요 · 일부만 입력하면 비워 둔 학력·경력·자격증은 \'없음\'으로 계산해요</div>');
     h.push('</div></div>');
 
     // 지역 (v8.7.4.11 — 희망지역 복수 선택 칩 · 전남/광주 독립 선택지 17개 시·도)
