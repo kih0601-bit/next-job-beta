@@ -1914,6 +1914,115 @@
     return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   }
 
+  // =====================================================================
+  // v8.7.4.12 — 관심 기관(기관 단위 찜) 순수 코어
+  //   · 공고 1건 찜(관심 공고)과 별개로, 기관 자체를 찜해 두고 조건과 상관없이 그 기관 공고를 모아 본다.
+  // =====================================================================
+  function orgNorm(s) {
+    // 기관명 비교용 정규화 — 공백·법인격 표기((주)·(재)·주식회사·재단법인 등)·대소문자 차이 무시
+    return String(s == null ? '' : s)
+      .replace(/[（(]\s*(?:주|사|유|재)\s*[)）]/g, '')
+      .replace(/㈜|㈲|주식회사|유한회사|재단법인|사단법인/g, '')
+      .replace(/[\s\u00a0]+/g, '')
+      .toLowerCase();
+  }
+  function followedOrgSanitize(arr) {
+    // 저장된 관심 기관 목록 방어 — 문자열만 · 공백 정리 · 빈 값/중복(정규화 기준) 제거 · 최대 100곳
+    var out = [], seen = {};
+    if (!Array.isArray(arr)) return out;
+    for (var i = 0; i < arr.length && out.length < 100; i++) {
+      if (typeof arr[i] !== 'string') continue;
+      var name = arr[i].replace(/\s+/g, ' ').trim().slice(0, 120);
+      var n = orgNorm(name);
+      if (!n || seen[n]) continue;
+      seen[n] = 1;
+      out.push(name);
+    }
+    return out;
+  }
+  function orgCatalog(jobs, opts) {
+    // 데이터셋의 활성(마감 전) 공고가 있는 기관 목록 — 정규화 기관명으로 묶고 가장 많이 쓰인 표기를 대표 이름으로
+    opts = opts || {};
+    var now = opts.now || null;
+    var digest = opts.digest || null;
+    var map = {}, order = [];
+    for (var i = 0; i < (jobs || []).length; i++) {
+      var j = jobs[i];
+      if (!j || !j.org) continue;
+      if (now && liveDeadlinePast(j, now, digest || {})) continue;
+      var n = orgNorm(j.org);
+      if (!n) continue;
+      if (!map[n]) { map[n] = { norm: n, count: 0, names: {}, variants: [] }; order.push(n); }
+      var e = map[n];
+      e.count++;
+      var disp = String(j.org).replace(/\s+/g, ' ').trim();
+      if (!e.names[disp]) { e.names[disp] = 0; e.variants.push(disp); }
+      e.names[disp]++;
+    }
+    var out = [];
+    for (var k = 0; k < order.length; k++) {
+      var it = map[order[k]];
+      var best = it.variants[0], bestC = -1;
+      for (var v = 0; v < it.variants.length; v++) {
+        var c = it.names[it.variants[v]];
+        if (c > bestC || (c === bestC && it.variants[v].length < best.length)) { best = it.variants[v]; bestC = c; }
+      }
+      out.push({ name: best, norm: it.norm, count: it.count });
+    }
+    out.sort(function (a, b) { return (b.count - a.count) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+    return out;
+  }
+  function orgSearchCatalog(catalog, q, opts) {
+    // 관심 기관 검색 — 공백 무시 부분 일치 + 한글 초성(ㅎㄱㄷㄹㄱㅅ → 한국도로공사)
+    opts = opts || {};
+    var limit = opts.limit || 30;
+    var nq = licNorm(q);
+    if (!nq) return [];
+    var choseong = certQueryIsChoseong(q);
+    var jq = String(q || '').replace(/[\s·\-]+/g, '');
+    var starts = [], contains = [];
+    for (var i = 0; i < (catalog || []).length; i++) {
+      var o = catalog[i];
+      if (!o || !o.name) continue;
+      var n = licNorm(o.name);
+      if (choseong) {
+        if (licChoseong(o.name).indexOf(jq) !== -1) starts.push(o);
+      } else if (n.indexOf(nq) === 0) starts.push(o);
+      else if (n.indexOf(nq) !== -1) contains.push(o);
+    }
+    return starts.concat(contains).slice(0, limit);
+  }
+  function followedActiveJobs(jobs, followed, opts) {
+    // 찜한 기관의 마감 전 공고 전부(일반 + 교사·면허직 · 내 조건 판정과 무관) — 마감 임박순
+    opts = opts || {};
+    var now = opts.now || null;
+    var digest = opts.digest || null;
+    var list = followedOrgSanitize(followed);
+    var set = {}, i;
+    for (i = 0; i < list.length; i++) set[orgNorm(list[i])] = 1;
+    var out = [];
+    if (!list.length) return out;
+    for (i = 0; i < (jobs || []).length; i++) {
+      var j = jobs[i];
+      if (!j || !set[orgNorm(j.org)]) continue;
+      if (now && liveDeadlinePast(j, now, digest || {})) continue;
+      out.push(j);
+    }
+    out.sort(liveCompare);
+    return out;
+  }
+  function followedGapHint(j, digest, profile) {
+    // 관심 기관 보기 카드의 1줄 조건 안내 — 기존 판정(pvVerdict) 결과만 그대로 재사용한다(요건 날조 0)
+    if (!j) return '';
+    if (!profile) return '내 조건 입력 전 — 원문에서 요건 확인';
+    var d = (digest && j.id) ? digest[j.id] : null;
+    if (!d) return '첨부공고문 판독 전 — 요건은 원문에서 확인';
+    var v = pvVerdict(pvDigestReq(d, j), profile);
+    if (!v) return '';
+    if (v.status === PV_AVAIL) return '';
+    return v.core || '';
+  }
+
   var Core = {
     AVAILABLE: AVAILABLE, CONDITIONAL: CONDITIONAL, REJECT: REJECT, HOLD: HOLD,
     licChoseong: licChoseong, certQueryIsChoseong: certQueryIsChoseong, certSearchList: certSearchList,
@@ -1955,7 +2064,9 @@
     pvEduItem: pvEduItem, pvExpItem: pvExpItem, pvExpItemResolved: pvExpItemResolved, pvLicItemsResult: pvLicItemsResult, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
-    liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig
+    liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
+    orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
+    followedActiveJobs: followedActiveJobs, followedGapHint: followedGapHint
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (!DATA || typeof document === 'undefined') return;
@@ -2079,8 +2190,17 @@
     LICENSE_FACT: 'njbeta.showLicenseFact.v1', // v8.6 교사·면허직 포함 — v8.7.2부터 내 조건 맨 위 '면허직 포함' 통합 토글
     LICENSE_CATS: 'njbeta.licenseCats.v1',     // v8.7.2 면허직 직렬 선택(다중 · 빈 배열 = 전체)
     LIVE_LIKE: 'njbeta.live.like.v1',          // v8.7.3 실시간 공고 ☆ 관심(플래너 · 내 공고 연동)
-    LIVE_APPLIED: 'njbeta.live.applied.v1'     // v8.7.4.11 실시간 공고 ✓ 지원(관심↔지원 이동)
+    LIVE_APPLIED: 'njbeta.live.applied.v1',    // v8.7.4.11 실시간 공고 ✓ 지원(관심↔지원 이동)
+    FOLLOWED_ORGS: 'njbeta.followed_orgs.v1'   // v8.7.4.12 관심 기관(기관 단위 찜) — 정규화 기관명 배열 · 공고 1건 찜(njbeta.live.like.v1)과 분리
   };
+  function loadFollowedOrgs() {
+    try {
+      var raw = lsGet(LS.FOLLOWED_ORGS);
+      if (!raw) return [];
+      return followedOrgSanitize(JSON.parse(raw));
+    } catch (e) { return []; }
+  }
+  function saveFollowedOrgs() { lsSet(LS.FOLLOWED_ORGS, JSON.stringify(state.followedOrgs || [])); }
   function loadLiveLikes() {
     try {
       var raw = lsGet(LS.LIVE_LIKE);
@@ -2255,6 +2375,10 @@
     tipOpen: null,                // 내 조건 ? 말풍선 열림('lic' | 'preset' | null)
     liveLikes: loadLiveLikes(),   // v8.7.3 실시간 공고 ☆ 관심
     liveApplied: loadLiveApplied(),   // v8.7.4.11 실시간 공고 ✓ 지원
+    followedOrgs: loadFollowedOrgs(),   // v8.7.4.12 관심 기관(기관 단위 찜) — 공고 1건 찜과 별도 저장
+    followedOnly: false,                // v8.7.4.12 홈 ★ 관심 기관 필터 ON/OFF
+    followedLimit: LIVE_PAGE_SIZE,      // v8.7.4.12 관심 기관 보기 더 보기 페이지
+    orgQuery: '',                       // v8.7.4.12 내 조건 관심 기관 검색어
     naraView: 'match',            // 'match' = 자격증 키워드 일치만 | 'all' = 교육청·학교 공고 50건 전체
     naraLevel: 'all',
     naraJob: 'all',
@@ -2685,7 +2809,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2716,7 +2840,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2734,7 +2858,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.11" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.12" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -3071,9 +3195,132 @@
     var cls = 'dl' + (dd.tone === 'today' ? ' due' : dd.tone === 'soon' ? ' soon' : dd.tone === 'past' ? ' past' : '');
     return '<span class="' + cls + '"><b>' + esc(dd.label) + '</b> · ' + esc(shortDateKo(j.deadline)) + tm + '</span>';
   }
+  // ---------- v8.7.4.12 관심 기관 찜 ↔ 공고 1건 북마크 (위치·아이콘·문구 3중 분리) ----------
+  var SVG_STAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2l2.68 5.43 6 .88-4.34 4.23 1.02 5.97L12 16.9l-5.36 2.81 1.02-5.97L3.32 9.51l6-.88z"/></svg>';
+  var SVG_STAR_ON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2l2.68 5.43 6 .88-4.34 4.23 1.02 5.97L12 16.9l-5.36 2.81 1.02-5.97L3.32 9.51l6-.88z"/></svg>';
+  var SVG_BM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.6h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.6a1 1 0 0 1 1-1z"/></svg>';
+  var SVG_BM_ON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 3.6h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.6a1 1 0 0 1 1-1z"/></svg>';
+  function bookmarkSvg(on) { return on ? SVG_BM_ON : SVG_BM; }
+  function isOrgFollowed(org) {
+    var n = orgNorm(org);
+    if (!n) return false;
+    var list = state.followedOrgs || [];
+    for (var i = 0; i < list.length; i++) if (orgNorm(list[i]) === n) return true;
+    return false;
+  }
+  function orgFavBtnHtml(org) {
+    // 좌측 · 기관명 바로 옆: ☆ 기관 찜 ↔ ★ 관심 기관 (앰버 별 · 인라인 SVG)
+    var name = String(org || '').replace(/\s+/g, ' ').trim();
+    if (!name) return '';
+    var on = isOrgFollowed(name);
+    var label = on ? '관심 기관에서 빼기' : '관심 기관에 담기';
+    return '<button type="button" class="orgfav' + (on ? ' on' : '') + '" data-action="org-fav" data-org="' + esc(name) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(name + ' ' + label) + '">'
+      + '<span class="of-ic" aria-hidden="true">' + (on ? SVG_STAR_ON : SVG_STAR) + '</span>' + (on ? '관심 기관' : '기관 찜') + '</button>';
+  }
+  function orgFavChipHtml(org) {
+    // 내 조건 선택 칩: ★ 이름 ×
+    var name = String(org || '').replace(/\s+/g, ' ').trim();
+    return '<span class="held org-held"><span class="oh-star" aria-hidden="true">' + SVG_STAR_ON + '</span><span class="oh-name">' + esc(name) + '</span>'
+      + '<button type="button" data-action="org-remove" data-org="' + esc(name) + '" aria-label="' + esc(name) + ' 관심 기관에서 빼기">×</button></span>';
+  }
   function homeStarHtml(j) {
+    // 우측 상단 북마크 — 이 공고 1건만 관심 공고로 저장(기관 찜과 별개 상태 · 파란 채움/외곽선)
     var on = isLiveLiked(j.id);
-    return '<button type="button" class="star' + (on ? ' on' : '') + '" data-action="live-star" data-lid="' + esc(j.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + (on ? '관심 해제' : '관심 공고로 저장') + '">' + (on ? '★' : '☆') + '</button>';
+    return '<button type="button" class="bm' + (on ? ' on' : '') + '" data-action="live-star" data-lid="' + esc(j.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + (on ? '이 공고를 관심 공고에서 빼기' : '이 공고를 관심 공고에 담기') + '">' + bookmarkSvg(on) + '</button>';
+  }
+  function homeHeroHtml() {
+    // v8.7.4.12 — 홈 첫 줄 히어로 카피(3초 안에 제품 정체성) · v8.7.4.11 대조 문구는 서브라인으로 유지
+    return '<div class="home-hero" id="homeHero">'
+      + '<h1 class="hh-title">PDF 열 필요 없이,<br>내 조건만으로 딱 맞는 공고만.</h1>'
+      + '<div class="hh-sub"><span class="intro-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg></span>'
+      + '<span class="hh-subtx">첨부공고문과 <b>내 조건 바로 대조해드려요</b></span></div>'
+      + '</div>';
+  }
+  function followedActiveList(now) {
+    return followedActiveJobs(LIVE_JOBS, state.followedOrgs, { now: now || kstNow(), digest: LIVE_PARSED_DIGEST });
+  }
+  function followChipRowHtml(now) {
+    // v8.7.4.12 — 홈 상단 ★ 관심 기관 필터 칩 (켜면 찜한 기관 공고 전부 · 조건 판정과 무관)
+    var on = !!state.followedOnly;
+    var n = followedActiveList(now).length;
+    var followedN = (state.followedOrgs || []).length;
+    return '<div class="follow-row" id="homeFollowRow">'
+      + '<button type="button" class="follow-chip' + (on ? ' on' : '') + '" id="followChip" data-action="followed-toggle" aria-pressed="' + (on ? 'true' : 'false') + '">'
+      + '<span class="fc-ic" aria-hidden="true">' + (on ? SVG_STAR_ON : SVG_STAR) + '</span>관심 기관 <span class="fc-n" id="followChipN">' + fmtNum(n) + '</span></button>'
+      + '<span class="follow-hint">' + (followedN ? '찜한 기관 공고는 조건과 상관없이 전부 보여요' : '내 조건에서 가고 싶은 기관을 찜해 보세요') + '</span>'
+      + '</div>';
+  }
+  function followedCardHtml(j, today) {
+    // 관심 기관 보기 카드 — 조건과 무관하게 전부 표시 · 지원 가능이 아니면 부족/확인 조건 1줄
+    var d = LIVE_PARSED_DIGEST[j.id] || null;
+    var v = state.profileSet ? liveVerdictOf(j.id) : null;
+    var gap = followedGapHint(j, LIVE_PARSED_DIGEST, state.profileSet ? state.profile : null);
+    var gapCls = !state.profileSet || !d ? 'plain' : (v && v.status === PV_FAIL ? 'no' : 'chk');
+    var gapKind = v ? v.status : (d ? 'parsed' : 'unparsed');
+    var tile = d ? (d[PV_DI.TILE] || '일반') : '';
+    var emp = liveEmpOf(j);
+    var h = [];
+    h.push('<article class="lcard v874 fcard" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="' + esc(j.track) + '" data-vs="' + esc(v ? v.status : '') + '" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
+    h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile || '공고') + '</div>');
+    h.push('<div class="cbody">');
+    h.push('<div class="crow1">' + (v ? homeBadgeHtml(v) : (d ? '<span class="vd plain">원문 판독</span>' : '<span class="vd plain">원문 확인</span>')) + homeDdayLine(j, d || [], today) + homeStarHtml(j) + '</div>');
+    h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
+    h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    if (gap) h.push('<div class="gap-hint ' + gapCls + '" data-gap="' + esc(gapKind) + '">' + esc(gap) + '</div>');
+    if (d) {
+      h.push('<div class="facts">'
+        + '<div class="fact"><span class="fk">채용</span><span class="fv">' + esc(d[PV_DI.COUNT] || '—') + '</span></div>'
+        + '<div class="fact"><span class="fk">급여</span><span class="fv">' + esc(d[PV_DI.PAYCARD] || '—') + '</span></div>'
+        + '<div class="fact"><span class="fk">지역</span><span class="fv">' + esc(d[PV_DI.REG_SHORT] || liveRegOf(j)) + '</span></div>'
+        + '<div class="fact"><span class="fk">근무</span><span class="fv">' + esc(d[PV_DI.HOURS] || '—') + '</span></div>'
+        + '</div>');
+    } else {
+      h.push('<div class="facts two">'
+        + '<div class="fact"><span class="fk">근무지</span><span class="fv">' + esc(liveRegOf(j)) + '</span></div>'
+        + '<div class="fact"><span class="fk">고용</span><span class="fv">' + esc(emp.text || '원문 확인') + '</span></div>'
+        + '</div>');
+    }
+    var ev = d ? (d[PV_DI.EV] | 0) : 0;
+    h.push('<div class="cfoot">'
+      + (j.track === 'license_fact' ? '<span class="dr lic">교사·면허직 공고</span>' : (v && v.status !== PV_AVAIL ? '<span class="dr">내 조건 판정: ' + esc(PV_LABEL[v.status] || '') + '</span>' : ''))
+      + '<span class="link">' + (ev > 0 ? '원문 근거 ' + ev + '개 ›' : '공고 상세 ›') + '</span></div>');
+    h.push('</div></article>');
+    return h.join('');
+  }
+  function renderFollowedOrgSection(today, now) {
+    // v8.7.4.12 — ★ 관심 기관 필터 ON: 찜한 기관의 마감 전 공고 전부(판정·트랙 무관) + 부족 조건 1줄
+    var followed = state.followedOrgs || [];
+    var h = [];
+    h.push('<section class="live-sec scan-sec v874 followed-sec" id="followedSec" aria-label="관심 기관 공고">');
+    if (!followed.length) {
+      h.push('<div class="live-empty follow-empty" id="followedEmpty"><b>아직 관심 기관이 없어요</b>'
+        + '<span>내 조건에서 가고 싶은 기관을 검색해 찜해 두면, 자격 요건과 상관없이 그 기관 공고를 빠짐없이 모아 보여 드려요.</span>'
+        + '<button type="button" class="act-btn primary" data-action="goto-followed-profile">내 조건에서 관심 기관 추가</button></div>');
+      h.push('</section>');
+      return h.join('');
+    }
+    var jobs = followedActiveList(now);
+    var total = jobs.length;
+    var shown = jobs.slice(0, state.followedLimit || LIVE_PAGE_SIZE);
+    h.push('<div class="follow-head"><div class="fh-l"><span class="fh-ic" aria-hidden="true">' + SVG_STAR_ON + '</span><b>관심 기관</b> <span class="fh-n" id="followedTotal">' + fmtNum(total) + '건</span></div>'
+      + '<span class="fh-r">' + fmtNum(followed.length) + '곳 찜 · 조건과 상관없이 전부</span></div>');
+    if (!total) {
+      h.push('<div class="live-empty" id="followedEmpty"><b>찜한 기관의 진행 중인 공고가 없어요</b><span>새 공고가 올라오면 여기에 모여요.</span>'
+        + '<button type="button" class="act-btn primary" data-action="goto-followed-profile">관심 기관 관리</button></div>');
+    } else {
+      h.push('<div class="live-cards v874-cards" id="followedCards">');
+      for (var i = 0; i < shown.length; i++) h.push(followedCardHtml(shown[i], today));
+      h.push('</div>');
+      if (total > shown.length) {
+        var remain = Math.min(LIVE_PAGE_SIZE, total - shown.length);
+        h.push('<button type="button" class="live-more" data-action="followed-more">더 보기 <span class="lm-n">' + fmtNum(shown.length) + ' / ' + fmtNum(total) + '</span> · ' + remain + '건 더</button>');
+      } else {
+        h.push('<div class="live-end">' + fmtNum(total) + '건 모두 표시했어요</div>');
+      }
+    }
+    h.push('<div class="foot-note">관심 기관 공고는 내 조건 판정과 상관없이 마감 전 공고를 모두 보여 드려요 · 저장은 이 브라우저에만</div>');
+    h.push('</section>');
+    return h.join('');
   }
   function homeCardHtml(j, today) {
     var d = LIVE_PARSED_DIGEST[j.id] || [];
@@ -3090,7 +3337,7 @@
     h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
     h.push('<div class="cbody">');
     h.push('<div class="crow1">' + homeBadgeHtml(v) + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
-    h.push('<div class="org">' + esc(j.org || '기관 미상') + '</div>');
+    h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
     if (core) h.push('<div class="core' + (coreCls ? ' ' + coreCls : '') + '">' + esc(core) + '</div>');
     h.push('<div class="facts">'
@@ -3124,7 +3371,7 @@
     h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
     h.push('<div class="cbody">');
     h.push('<div class="crow1"><span class="vd pm">부분 추출 ' + ok + '/9</span>' + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
-    h.push('<div class="org">' + esc(j.org || '기관 미상') + '</div>');
+    h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
     h.push('<div class="core">' + esc(core) + '</div>');
     var hasDt = !dd.rolling;
@@ -3209,9 +3456,7 @@
     h.push('<button type="button" class="cond-btn" data-action="goto-profile" aria-label="내 조건 설정으로 이동">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.4"/><circle cx="8" cy="17" r="2.4"/></svg>내 조건</button>');
     h.push('</div>');
-    // ① 상시 차별점 1줄(v8.7.4.11 — 내부 문구 삭제 · 문구 변경)
-    h.push('<div class="intro-line"><span class="intro-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg></span>'
-      + '<span class="intro-tx">첨부공고문과 <b>내 조건 바로 대조해드려요</b></span></div>');
+    // ① 상시 차별점 1줄 → v8.7.4.12 홈 첫 줄 히어로(homeHeroHtml)의 서브라인으로 이동(중복 제거 · 문구 그대로)
     // ② 정렬 칩 2개만 (상단 탭 제거)
     h.push('<div class="sort-chips" role="group" aria-label="공고 정렬">');
     [['deadline', '마감임박순'], ['latest', '최신순']].forEach(function (o) {
@@ -3277,6 +3522,15 @@
     var today = todayStr();
     var now = kstNow();
     var h = [];
+    // v8.7.4.12 — 홈 첫 줄 히어로 카피 + ★ 관심 기관 필터 칩(모든 홈 보기 공통 상단)
+    h.push(homeHeroHtml());
+    h.push(followChipRowHtml(now));
+    if (state.followedOnly) {
+      // ★ 관심 기관 ON — 찜한 기관의 마감 전 공고 전부(판정 · 트랙 무관)
+      h.push(renderFollowedOrgSection(today, now));
+      el.innerHTML = h.join('');
+      return;
+    }
     // v8.7.3 — 홈 기본 화면: 3줄 스캔 실시간 목록(검색바 · 내 조건 · 전체/원문 판독/마감 임박).
     //   원문 판정 43공고 · 내 조건 맞춤 판정 · 스펙업 추천은 계층화된 별도 보기(homeLegacy)로 보존.
     if (state.showLicenseFact) {
@@ -4172,7 +4426,7 @@
     h.push('<div class="tl-head"><h2>다가오는 일정</h2><span>' + (up.total ? '오늘부터 ' + up.total + '건' : '') + '</span></div>');
     if (!up.total) {
       h.push('<div class="tl-empty">' + (state.profileSet
-        ? '지금은 다가오는 일정이 없어요. 홈에서 ☆ 관심을 누른 공고가 여기에 모여요.'
+        ? '지금은 다가오는 일정이 없어요. 홈 카드에서 북마크(관심 공고)를 누른 공고가 여기에 모여요.'
         : '지금은 다가오는 일정이 없어요. 내 조건을 설정하면 지원 가능한 공고의 마감도 함께 모여요.') + '</div>');
       h.push('</section>');
       return h.join('');
@@ -4382,7 +4636,7 @@
       + '<button type="button" class="cell' + (focus === 'past' ? ' on' : '') + '" role="tab" aria-selected="' + (focus === 'past' ? 'true' : 'false') + '" data-action="status-focus" data-val="past"><div class="num">' + past.length + '</div><div class="lbl">마감</div></button>'
       + '</div>');
     if (!totalN) {
-      h.push('<div class="empty"><b>아직 저장한 공고가 없어요</b>홈 카드에서 ☆를 누르거나, 공고 상세에서 「관심」·「지원」을 누르면 여기에 모여요.</div>');
+      h.push('<div class="empty"><b>아직 저장한 공고가 없어요</b>홈 카드 오른쪽 위 북마크를 누르거나, 공고 상세에서 「관심」·「지원」을 누르면 여기에 모여요.</div>');
       el.innerHTML = h.join('');
       return;
     }
@@ -4455,6 +4709,56 @@
     h.push('</div>');
     return h.join('');
   }
+  // v8.7.4.12 — 내 조건 안 ‘관심 기관’ 섹션 (검색·추가/삭제 칩)
+  function renderFollowedOrgSectionHtml() {
+    var followed = state.followedOrgs || [];
+    var cat = orgCatalog(LIVE_JOBS, { now: kstNow(), digest: LIVE_PARSED_DIGEST });
+    var h = [];
+    h.push('<div class="sec follow-org-sec" id="followedOrgSec"><h2>관심 기관 ' + rqChip('선택') + ' <small>기관 찜 · 검색해서 추가</small></h2><div class="sec-body">');
+    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">내 조건과 달라도 찜한 기관 공고는 홈의 \'★ 관심 기관\' 필터에서 빠짐없이 보여요.</div>');
+    h.push('<div class="cert-search-wrap org-search-wrap"><input class="text-input" id="orgSearch" type="search" autocomplete="off" placeholder="기관 이름 검색 (예: 한국도로공사)" value="' + esc(state.orgQuery || '') + '" aria-label="관심 기관 검색"></div>');
+    h.push('<div class="cert-results org-results" id="orgResults" hidden></div>');
+    h.push('<div class="held-list org-held-list" id="followedOrgChips">');
+    followed.forEach(function (name) { h.push(orgFavChipHtml(name)); });
+    h.push('</div>');
+    if (!followed.length) h.push('<div class="held-empty" id="followedOrgEmpty">아직 찜한 기관이 없어요. 위에서 기관을 검색해 추가해 보세요.</div>');
+    h.push('<div class="cert-hint">활성 공고가 있는 기관 <b>' + fmtNum(cat.length) + '곳</b>에서 검색해요 · 여러 곳 찜할 수 있어요 · 찜한 기관 <b>' + fmtNum(followed.length) + '곳</b></div>');
+    h.push('</div></div>');
+    return h.join('');
+  }
+  function renderOrgResults() {
+    var box = $('orgResults');
+    if (!box) return;
+    var q = state.orgQuery || '';
+    if (!String(q).trim()) { box.hidden = true; box.innerHTML = ''; return; }
+    var cat = orgCatalog(LIVE_JOBS, { now: kstNow(), digest: LIVE_PARSED_DIGEST });
+    var res = orgSearchCatalog(cat, q, { limit: 30 });
+    if (!res.length) {
+      box.hidden = false;
+      box.innerHTML = '<div class="noresult">활성 공고가 있는 기관 중 검색 결과가 없어요 — 기관명 일부만 입력해 보세요 (예: 도로공사).</div>';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = res.map(function (o) {
+      var on = isOrgFollowed(o.name);
+      return '<button type="button" class="org-res' + (on ? ' on' : '') + '" data-action="org-add" data-org="' + esc(o.name) + '"><span class="org-res-n">' + esc(o.name) + '</span><span class="org-res-c">' + (on ? '찜함' : '공고 ' + fmtNum(o.count) + '건') + '</span></button>';
+    }).join('');
+  }
+  function toggleFollowedOrg(org, forceState) {
+    // 관심 기관 추가/삭제 — 정규화 이름 기준 중복 방지 · localStorage(njbeta.followed_orgs.v1)에만 저장
+    var name = String(org || '').replace(/\s+/g, ' ').trim();
+    var n = orgNorm(name);
+    if (!n) return null;
+    var cur = (state.followedOrgs || []).slice();
+    var idx = -1;
+    for (var i = 0; i < cur.length; i++) if (orgNorm(cur[i]) === n) { idx = i; break; }
+    var add = forceState === true ? true : (forceState === false ? false : idx === -1);
+    if (add) { if (idx === -1) cur.push(name); }
+    else if (idx !== -1) cur.splice(idx, 1);
+    state.followedOrgs = followedOrgSanitize(cur);
+    saveFollowedOrgs();
+    return add;
+  }
   function renderProfile() {
     var el = $('screen-profile');
     var p = state.profile;
@@ -4515,6 +4819,9 @@
       + '<button type="button" class="switch' + (p.region_flexible ? ' on' : '') + '" data-action="toggle-region-flex" role="switch" aria-checked="' + (!!p.region_flexible) + '" aria-label="지역 무관"></button></div></div>');
     h.push('</div></div>');
 
+    // v8.7.4.12 — 관심 기관(기관 단위 찜) · 검색해서 추가/삭제
+    h.push(renderFollowedOrgSectionHtml());
+
     // 고용형태
     h.push('<div class="sec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips">');
     EMP_FAMILIES.forEach(function (f) {
@@ -4557,6 +4864,7 @@
     h.push('<div class="foot-note">내 조건은 이 브라우저에만 저장돼요. 서버로 보내지 않아요.</div>');
     el.innerHTML = h.join('');
     renderCertResults();
+    renderOrgResults();
     var activePreset = el.querySelector('.preset.active');
     if (activePreset && activePreset.parentNode) {
       try { activePreset.parentNode.scrollLeft = Math.max(0, activePreset.offsetLeft - 16); } catch (e) { /* noop */ }
@@ -4998,9 +5306,9 @@
     var chkByKey = {};
     if (v) for (i = 0; i < v.checks.length; i++) chkByKey[v.checks[i].key] = v.checks[i];
     var h = [];
-    h.push('<div class="psheet v874">');
+    h.push('<div class="psheet v874" data-lid="' + esc(id) + '">');
     h.push('<div class="ps-topbar"><h2 id="sheetTitle">공고 상세</h2><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
-    h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + homeVdBadgeHtml(v) + (dd.rolling ? '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">상시 모집</span>' : '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">' + esc(dd.label) + ' · ' + esc(shortDateKo(j.deadline)) + (dg[PV_DI.TIME] ? ' ' + esc(dg[PV_DI.TIME]) : '') + '</span>') + '</div></div>');
+    h.push('<div class="d-head-row"><div class="d-orgwrap"><div class="d-org">' + esc(j.org || '기관 미상') + '</div>' + orgFavBtnHtml(j.org) + '</div><div class="d-badges">' + homeVdBadgeHtml(v) + (dd.rolling ? '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">상시 모집</span>' : '<span class="vd dday' + (dd.tone === 'soon' ? ' soon' : dd.tone === 'today' ? ' today' : '') + '">' + esc(dd.label) + ' · ' + esc(shortDateKo(j.deadline)) + (dg[PV_DI.TIME] ? ' ' + esc(dg[PV_DI.TIME]) : '') + '</span>') + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
     var empP = liveEmpOf(j);
     h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(liveRegOf(j)) + (empP.text ? ' · ' + esc(empP.text) + (empP.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '')
@@ -5145,9 +5453,9 @@
     var lapplied = lmark === 'applied';
     var pay = livePayText(j);
     var h = [];
-    h.push('<div class="psheet">');
+    h.push('<div class="psheet" data-lid="' + esc(id) + '">');
     h.push('<div class="ps-topbar"><h2 id="sheetTitle">공고 상세</h2><button type="button" class="sheet-x" data-action="sheet-close" aria-label="닫기">✕</button></div>');
-    h.push('<div class="d-head-row"><div class="d-org">' + esc(j.org || '기관 미상') + '</div><div class="d-badges">' + liveCardBadgesHtml(j, today, hasParsedDetail(id)) + '</div></div>');
+    h.push('<div class="d-head-row"><div class="d-orgwrap"><div class="d-org">' + esc(j.org || '기관 미상') + '</div>' + orgFavBtnHtml(j.org) + '</div><div class="d-badges">' + liveCardBadgesHtml(j, today, hasParsedDetail(id)) + '</div></div>');
     h.push('<div class="d-title">' + esc(j.title || '') + '</div>');
     var empD = liveEmpOf(j);
     h.push('<div class="d-src">' + esc(srcName) + ' · ' + esc(liveRegOf(j)) + (empD.text ? ' · ' + esc(empD.text) + (empD.inferred ? ' <span class="emp-src">(' + esc(EMP_INFER_BASIS) + ')</span>' : '') : '') + (j.posted ? ' · 등록 ' + esc(j.posted) : '') + '</div>');
@@ -5181,9 +5489,10 @@
   function toggleLiveLike(id) {
     if (!id || !LIVE_BY_ID[id]) return;
     var cur = liveMarkOf(id);
-    if (cur === 'saved') { setLiveMark(id, null); showToast('관심 해제'); }
+    // v8.7.4.12 — 공고 1건 북마크 토스트(기관 찜 토스트와 문구를 분리: '이 공고를 …')
+    if (cur === 'saved') { setLiveMark(id, null); showToast('관심 공고에서 뺐어요'); }
     else if (cur === 'applied') { setLiveMark(id, 'saved'); showToast('관심 공고로 내렸어요'); }
-    else { setLiveMark(id, 'saved'); showToast('관심 공고로 저장 ★'); }
+    else { setLiveMark(id, 'saved'); showToast('이 공고를 관심 공고에 담았어요'); }
   }
   function toggleLiveApply(id) {
     if (!id || !LIVE_BY_ID[id]) return;
@@ -5510,13 +5819,64 @@
       var hmb = $('main'); if (hmb) hmb.scrollTop = 0;
     }
     else if (action === 'live-star') {
-      toggleLiveLike(el.dataset.lid);
-      var starEl = el;
-      var onNow = isLiveLiked(el.dataset.lid);
-      starEl.classList.toggle('on', onNow);
-      starEl.setAttribute('aria-pressed', onNow ? 'true' : 'false');
-      starEl.textContent = onNow ? '★' : '☆';
+      // v8.7.4.12 — 우상단 북마크: 이 공고 1건만 관심 공고 저장/해제(인라인 SVG 아이콘 유지 · 기관 찜과 독립)
+      var slid = el.dataset.lid;
+      toggleLiveLike(slid);
+      var onNow = isLiveLiked(slid);
+      el.classList.toggle('on', onNow);
+      el.setAttribute('aria-pressed', onNow ? 'true' : 'false');
+      el.setAttribute('aria-label', onNow ? '이 공고를 관심 공고에서 빼기' : '이 공고를 관심 공고에 담기');
+      el.innerHTML = bookmarkSvg(onNow);
       updateStatusBadge();
+    }
+    else if (action === 'org-fav') {
+      // v8.7.4.12 — 좌측 기관 찜 토글(카드 · 상세 시트 공용) · 기관 단위 상태만 바뀜
+      var ofOrg = el.dataset.org || '';
+      var ofAdd = toggleFollowedOrg(ofOrg);
+      if (ofAdd !== null) showToast(ofOrg + (ofAdd ? '을(를) 관심 기관에 담았어요' : '을(를) 관심 기관에서 뺐어요'));
+      var ofSb = $('sheetBackdrop');
+      var ofSheet = (ofSb && !ofSb.hidden && $('sheetContent')) ? $('sheetContent').querySelector('.psheet') : null;
+      var ofLid = ofSheet ? ofSheet.getAttribute('data-lid') : '';
+      render();
+      if (ofLid) {
+        if (LIVE_PARSED[ofLid]) openSheet(parsedSheetHtml(ofLid));
+        else if (LIVE_BY_ID[ofLid]) openSheet(liveDetailSheetHtml(ofLid));
+      }
+    }
+    else if (action === 'org-add') {
+      // 내 조건 관심 기관 검색 결과 추가
+      var oaName = el.dataset.org || '';
+      if (isOrgFollowed(oaName)) { showToast('이미 관심 기관에 있어요'); return; }
+      var oaAdded = toggleFollowedOrg(oaName);
+      if (oaAdded) showToast(oaName + '을(를) 관심 기관에 담았어요');
+      state.orgQuery = '';
+      renderProfile();
+      var oaInp = $('orgSearch'); if (oaInp) { oaInp.value = ''; try { oaInp.focus(); } catch (e0) { /* noop */ } }
+    }
+    else if (action === 'org-remove') {
+      // 내 조건 관심 기관 칩 × 제거
+      var orName = el.dataset.org || '';
+      var orAdded = toggleFollowedOrg(orName);
+      if (orAdded === false) showToast(orName + '을(를) 관심 기관에서 뺐어요');
+      state.orgQuery = '';
+      renderProfile();
+    }
+    else if (action === 'followed-toggle') {
+      // v8.7.4.12 — 홈 상단 ★ 관심 기관 필터 칩
+      state.followedOnly = !state.followedOnly;
+      state.followedLimit = LIVE_PAGE_SIZE;
+      if (state.followedOnly) state.homePartial = false;
+      render();
+      var mf = $('main'); if (mf) mf.scrollTop = 0;
+    }
+    else if (action === 'followed-more') {
+      state.followedLimit = (state.followedLimit || LIVE_PAGE_SIZE) + LIVE_PAGE_SIZE;
+      render();
+    }
+    else if (action === 'goto-followed-profile') {
+      goTab('profile');
+      var fos = $('followedOrgSec');
+      if (fos && fos.scrollIntoView) { try { fos.scrollIntoView({ block: 'start' }); } catch (e3b) { /* noop */ } }
     }
     else if (action === 'status-focus') {
       // v8.7.4.11 — 내 공고 상단 관심·지원·마감 탭: 누르면 그 목록만 · 열린 탭을 다시 누르면 전체
@@ -5556,11 +5916,11 @@
       if (ljp) {
         var ljinfo = postingCalInfo(ljp);
         if (ljinfo.applied.length) { showToast('이미 지원 공고로 저장된 공고예요'); }
-        else if (ljinfo.saved.length) { ljinfo.saved.forEach(function (u) { setUnitStatus(u.key, null); }); showToast('관심 해제'); render(); }
+        else if (ljinfo.saved.length) { ljinfo.saved.forEach(function (u) { setUnitStatus(u.key, null); }); showToast('관심 공고에서 뺐어요'); render(); }
         else {
           var akeys = plannerAvailKeys(ljp);
           var akey = akeys.length ? akeys[0] : (ljinfo.ku ? ljinfo.ku.key : (ljinfo.shown[0] && ljinfo.shown[0].key));
-          if (akey) { setUnitStatus(akey, 'saved'); showToast('관심 공고로 저장 ★'); render(); }
+          if (akey) { setUnitStatus(akey, 'saved'); showToast('이 공고를 관심 공고에 담았어요'); render(); }
         }
       }
     }
@@ -5598,7 +5958,7 @@
     else if (action === 'toggle-save') {
       var cur = unitStatus(key);
       setUnitStatus(key, cur === 'saved' ? null : 'saved');
-      showToast(cur === 'saved' ? '관심 해제' : (cur === 'applied' ? '관심 공고로 내렸어요' : '관심 공고로 저장 ☆'));
+      showToast(cur === 'saved' ? '관심 공고에서 뺐어요' : (cur === 'applied' ? '관심 공고로 내렸어요' : '이 공고를 관심 공고에 담았어요'));
       render();
     }
     else if (action === 'toggle-apply') {
@@ -5848,6 +6208,10 @@
       state.certQuery = t.value;
       renderCertResults();
     }
+    if (t && t.id === 'orgSearch') {
+      state.orgQuery = t.value;
+      renderOrgResults();
+    }
     if (t && t.id === 'fbMemo' && state.feedback) {
       state.feedback.memo = t.value;
       lsSet(LS.FEEDBACK_MEMO, t.value);
@@ -5888,8 +6252,16 @@
   }
 
   function init() {
+    // v8.7.4.12 — 스플래시 어디를 탭해도 바로 시작(건너뛰기 버튼 + 오버레이 탭 + Enter/Space)
+    var spEl = $('splash');
+    if (spEl) {
+      spEl.addEventListener('click', function () { if (!spEl.hidden) hideSplash(); });
+      spEl.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!spEl.hidden) hideSplash(); }
+      });
+    }
     var skip = $('splashSkip');
-    if (skip) skip.addEventListener('click', hideSplash);
+    if (skip) skip.addEventListener('click', function (e) { e.stopPropagation(); if (spEl && !spEl.hidden) hideSplash(); });
     var vid = $('splashVideo');
     if (vid) vid.addEventListener('ended', hideSplash);
 
