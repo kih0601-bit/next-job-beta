@@ -2252,7 +2252,8 @@
     FOLLOWED_ORGS: 'njbeta.followed_orgs.v1',  // v8.7.4.12 관심 기관(기관 단위 찜) — 정규화 기관명 배열 · 공고 1건 찜(njbeta.live.like.v1)과 분리
     FIRST_GUIDE: 'njbeta.firstGuide.v1',       // v8.7.4.14 첫 진입 안내(1분 CTA 카드 · 3단계 진행 바) 상태 {s2, s3, dismissed}
     BADGE_TIPS: 'njbeta.badgeTips.v1',         // v8.7.4.14 판정 배지 첫 탭 1줄 툴팁을 이미 본 배지 종류 {avail, check, fail}
-    LIC_RESET_V16: 'njbeta.licResetV87416'     // v8.7.4.16 한 번만 — 예전 테스트로 남은 면허직 기본값(교사 선택 등)을 기본값으로 되돌리는 가드
+    LIC_RESET_V16: 'njbeta.licResetV87416',    // v8.7.4.16 한 번만 — 예전 테스트로 남은 면허직 기본값(교사 선택 등)을 기본값으로 되돌리는 가드
+    FONT_SCALE: 'njbeta.fontScale.v1'          // v8.7.4.17 글씨 크기 3단계('sm' | 'md' | 'lg') — 화면 표시 설정(조건 아님 · 조건 비우기와 무관)
   };
   // v8.7.4.14 — 첫 진입 안내 · 배지 툴팁 상태 로드/저장
   function loadFirstGuide() {
@@ -2344,6 +2345,23 @@
     } catch (e) { return []; }
   }
   function saveLicenseCats() { lsSet(LS.LICENSE_CATS, JSON.stringify(state.licenseCats || [])); }
+  // v8.7.4.17 — 글씨 크기 3단계: 'sm'(작게 0.92) | 'md'(보통 1.00) | 'lg'(크게 1.14) · 기본 'md'
+  //   html[data-fs] 속성으로 styles.css 의 --fs 배율을 바꾼다(모든 px 폰트 크기가 calc(Npx * var(--fs)) 로 계산됨).
+  var FONT_SCALES = ['sm', 'md', 'lg'];
+  var FONT_SCALE_LABELS = { sm: '작게', md: '보통', lg: '크게' };
+  function sanitizeFontScale(v) { return (v === 'sm' || v === 'lg' || v === 'md') ? v : 'md'; }
+  function loadFontScale() { return sanitizeFontScale(lsGet(LS.FONT_SCALE)); }
+  function applyFontScale(scale) {
+    var s = sanitizeFontScale(scale);
+    try { if (document && document.documentElement && document.documentElement.setAttribute) document.documentElement.setAttribute('data-fs', s); } catch (e) { /* noop */ }
+    return s;
+  }
+  function saveFontScale(scale) { return lsSet(LS.FONT_SCALE, sanitizeFontScale(scale)); }
+  function setFontScale(scale) {
+    state.fontScale = applyFontScale(scale);
+    saveFontScale(state.fontScale);
+    return state.fontScale;
+  }
 
   function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { global.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
@@ -2524,8 +2542,10 @@
     statusFocus: 'all',  // v8.7.4.11 — 내 공고 상단 탭: 'all' | 'saved'(관심) | 'applied'(지원) | 'past'(마감)
     firstGuide: loadFirstGuide(),   // v8.7.4.14 — 첫 진입 안내 상태 {s2, s3, dismissed}
     badgeTips: loadBadgeTips(),     // v8.7.4.14 — 판정 배지 첫 탭 1줄 툴팁 노출 여부 {avail, check, fail}
-    badgeTipHint: null              // v8.7.4.14 — 화면에 떠 있는 배지 툴팁 {kind, text}
+    badgeTipHint: null,             // v8.7.4.14 — 화면에 떠 있는 배지 툴팁 {kind, text}
+    fontScale: loadFontScale()      // v8.7.4.17 — 글씨 크기('sm'|'md'|'lg' · 기본 'md') · 조건이 아닌 화면 표시 설정
   };
+  applyFontScale(state.fontScale);   // v8.7.4.17 — 시작 즉시 html[data-fs] 적용(index.html head 인라인 스크립트와 이중 안전장치)
 
   function recomputeVerdicts() {
     if (!state.profileSet) { state.verdicts = {}; return; }
@@ -2940,7 +2960,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.16" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.17" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2971,7 +2991,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.16" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.17" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -2989,7 +3009,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.16" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.17" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -4932,6 +4952,20 @@
     h.push('</div>');
     return h.join('');
   }
+  // v8.7.4.17 — 내 조건 맨 아래 '글씨 크기' 3단계(작게 / 보통 / 크게) · 조용한 1줄 설정(조건이 아니라 화면 표시 설정)
+  function renderFontScaleSection() {
+    var cur = sanitizeFontScale(state.fontScale);
+    var h = [];
+    h.push('<div class="sec font-scale-sec" id="fontScaleSec"><div class="fs-row">');
+    h.push('<div class="fs-text"><b>글씨 크기</b><span>화면에 보이는 글씨만 바뀌어요</span></div>');
+    h.push('<div class="seg fs-seg" id="fontScaleSeg" role="group" aria-label="글씨 크기">');
+    FONT_SCALES.forEach(function (s) {
+      var on = cur === s;
+      h.push('<button type="button" class="' + (on ? 'on' : '') + '" data-action="set-font-scale" data-val="' + s + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + FONT_SCALE_LABELS[s] + '</button>');
+    });
+    h.push('</div></div></div>');
+    return h.join('');
+  }
   // v8.7.4.12 — 내 조건 안 ‘관심 기관’ 섹션 (검색·추가/삭제 칩)
   // v8.7.4.13 — 카드 다이어트: 헤더(관심 기관 + 선택 + ? 팝오버 + 우측 N곳) · 안내문/하단 캐프션 제거 · 빈 상태 1줄
   function renderFollowedOrgSectionHtml() {
@@ -5068,6 +5102,9 @@
 
     // v8.7.4.13 — '면허직 포함' 통합 토글을 다른 조건 섹션 뒤(내 조건 맨 아래)로 이동
     h.push(renderLicenseUnifiedSection());
+
+    // v8.7.4.17 — 글씨 크기 3단계(작게 / 보통 / 크게) · 조건 비우기로 초기화되지 않는다
+    h.push(renderFontScaleSection());
 
     h.push('<div class="profile-foot"><button type="button" class="ghost-btn" data-action="profile-reset">조건 비우기</button><button type="button" class="ghost-btn go" data-action="goto-home">피드 보기 →</button></div>');
     h.push('<div class="foot-note">내 조건은 이 브라우저에만 저장돼요. 서버로 보내지 않아요.</div>');
@@ -6339,6 +6376,13 @@
       clearProfile();
       state.naraView = 'match'; state.naraLevel = 'all'; state.naraJob = 'all'; state.naraRegion = 'all'; state.naraRegionAuto = true;
       showToast('조건을 비웠어요'); render();
+    }
+    else if (action === 'set-font-scale') {
+      // v8.7.4.17 — 글씨 크기 즉시 적용(html[data-fs] → --fs 배율) · 저장 · 조건 비우기와 무관 · #main 스크롤 위치 유지
+      var fsMain = $('main'); var fsTop = fsMain ? fsMain.scrollTop : 0;
+      setFontScale(el.dataset.val);
+      render();
+      if (fsMain) fsMain.scrollTop = fsTop;
     }
     else if (action === 'set-gender') { markCustom(); state.profile.gender = el.dataset.val; saveProfile(); render(); }
     else if (action === 'toggle-emp') { markCustom(); toggleArr(state.profile.employment_allowed, el.dataset.val); saveProfile(); render(); }
