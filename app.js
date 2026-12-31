@@ -946,6 +946,26 @@
   var PV_SEP = ' \u23ce ';
   var PV_RESTRICT = ['학력', '경력', '필수 자격증'];
   var PV_UNCLEAN_RX = /이미지|OCR|스캔|표 레이아웃/;
+  // v8.7.4.20 — 직무 분류(11종 · build_live_data.py job_field_of 와 같은 목록) · 카드 좌측 타일 2글자(같은 분류의 짧은 표기)
+  //   · 화면의 '직무 필터' 칩과 카드 타일이 같은 분류를 쓴다. '경영·임원'은 고위직(개방형직위·본부장·원장·이사장·감사·센터장·실장 등) 전용.
+  var JOB_FIELDS = ['경영·임원', '사무·행정', 'IT·전산', '연구·개발', '시설·기술', '의료·보건', '복지·상담', '문화·예술', '교육·강사', '현장·지원', '기타'];
+  var FIELD_TILE = { '경영·임원': '임원', '사무·행정': '행정', 'IT·전산': '전산', '연구·개발': '연구', '시설·기술': '기술', '의료·보건': '의료', '복지·상담': '복지', '문화·예술': '문화', '교육·강사': '교육', '현장·지원': '현장', '기타': '기타' };
+  function jobFieldOf(j) { var f = j && j.field; return (typeof f === 'string' && JOB_FIELDS.indexOf(f) !== -1) ? f : '기타'; }
+  function jobFieldTile(j) { return FIELD_TILE[jobFieldOf(j)] || '기타'; }
+  function sanitizeFeedMode(v) { return v === 'all' ? 'all' : 'match'; }
+  // v8.7.4.20 #37531 — 공무직 등급 글자가 직무명에 붙어 있는 표기 보정: '보안직가' → '보안직 가' (단독 등급 글자만 · 문장 속 단어는 건드리지 않음)
+  function prettyUnitName(name) {
+    var s = String(name || '');
+    if (!s) return '';
+    return s.replace(/([가-힣]{2,}(?:직|관|원|장))([가나다])(?=$|[\s()\[\]\/·,])/g, '$1 $2');
+  }
+  function filterJobsByField(jobs, field) {
+    var arr = jobs || [];
+    if (!field || field === 'all' || JOB_FIELDS.indexOf(field) === -1) return arr.slice();
+    var out = [];
+    for (var i = 0; i < arr.length; i++) if (jobFieldOf(arr[i]) === field) out.push(arr[i]);
+    return out;
+  }
   // v8.7.4.19 P0-2 — 지역 판정도 전국 시·군 사전을 쓴다(build_live_data.py _CITY_PROV 와 같은 내용).
   //   · 도시명은 낱말 경계에서 시작하고 '동/로/길/역/읍/면/대로/학교'의 일부가 아닐 때만 인정(구미동→경북 구미 오판 금지)
   //   · '경북대학교·충남대학교'처럼 기관명 앞 시·도 글자는 지역이 아니다.
@@ -1220,6 +1240,35 @@
     if (haveN >= it.minY) return { r: 'ok', label: it.minY < 1 ? Math.round(it.minY * 12) + '개월 이상 충족' : mine + ' 충족', years: it.minY };
     if (pvTextTrunc(text)) return { r: 'need', why: '경력 요건 일부만 확인 — 원문 확인' };
     return { r: 'fail', needY: it.minY, label: it.minY < 1 ? Math.round(it.minY * 12) + '개월 이상' : mine, have: haveN };
+  }
+
+  // v8.7.4.20 — 고위직(경영·임원) 고경력 요건 한눈 요약(#37428).
+  //   '석사학위 이하 10년 이상 … / 박사학위 소지자 7년 이상 …' 처럼 여러 대안이 나열된 경력 문구에서
+  //   급수(3급·4급·5급)·상임임원·임원급·부교수·책임자 같은 '특수 자격 대안'을 뺀 일반 경력 대안만 골라,
+  //   대안별 최대 연수를 뽑는다(예: 본부장 → 10년·7년 → 7~10년+). 그 중 가장 낮은 값이 5년 이상일 때만 {min,max}.
+  //   → 경력 미입력이어도 '고경력 7~10년+'가 바로 보이고, 입력한 경력이 이 하한보다 낮으면(0~6년) 조건 미달로 떨어진다.
+  function pvSeniorInfo(text) {
+    var s = String(text || '');
+    if (!s.trim()) return null;
+    var items = pvSplit(s), itemMax = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || !it.trim()) continue;
+      if (/…\s*$|\.{3}\s*$/.test(it.trim())) continue;   // 잘린 문구는 개수·연수를 단정하지 않는다
+      if (/\d+\s*급|상임임원|임원급|부교수|교수|책임자|연구원급|교장|변호사|회계사|세무사|노무사|변리사|기술사/.test(it)) continue;
+      var ys = [], m, rx = /(\d+(?:\.\d+)?)\s*년\s*이상/g;
+      while ((m = rx.exec(it))) ys.push(parseFloat(m[1]));
+      if (!ys.length) continue;
+      itemMax.push(Math.max.apply(null, ys));
+    }
+    if (!itemMax.length) return null;
+    var lo = Math.min.apply(null, itemMax), hi = Math.max.apply(null, itemMax);
+    if (lo < 5) return null;
+    return { min: lo, max: hi };
+  }
+  function pvSeniorLabel(info) {
+    if (!info) return '';
+    return '고경력 ' + info.min + (info.max > info.min ? '~' + info.max : '') + '년+';
   }
 
   // ---- 자격증 보유 매칭 ----
@@ -1592,6 +1641,19 @@
       var f = req.exp || [TIER_DIRECT, ''];
       if (f[0] === TIER_NORESTRICT) return add('경력', f, { r: 'na', label: '서류 내 제한문구 없음' });
       if (f[0] === TIER_DIRECT || !f[1]) return add('경력', f, { r: 'need', why: '경력 원문 확인 필요' });
+      // v8.7.4.20 — 고위직(경영·임원) 고경력 요건: 7년+ / 10년+ 처럼 명확히 고경력이면
+      //   경력 미입력 → '경력 미입력 · 고경력 7~10년+' 안내(숨김 0 · 혼동 0) · 입력 경력이 하한보다 낮으면(0~6년) 확실히 조건 미달.
+      var isExecField = !!(req.job && req.job.field === '경영·임원');
+      var sinfo = isExecField ? pvSeniorInfo(f[1]) : null;
+      if (sinfo) {
+        var have0 = profile.experience_years;
+        if (have0 != null && have0 !== '' && Number(have0) < sinfo.min) {
+          return add('경력', f, { r: 'fail', needY: sinfo.min, label: '고경력 ' + sinfo.min + '년 이상 필요' });
+        }
+        if (have0 == null || have0 === '') {
+          return add('경력', f, { r: 'need', why: '경력 미입력 · ' + pvSeniorLabel(sinfo) });
+        }
+      }
       var items = pvSplit(f[1]), oks = 0, fails = [], needs = [];
       for (var i = 0; i < items.length; i++) { var r = pvExpItemResolved(items[i], profile); if (r.r === 'ok') oks++; else if (r.r === 'fail') fails.push(r); else needs.push(r); }
       if (fails.length && oks === 0) add('경력', f, { r: 'fail', needY: fails[0].needY, label: fails[0].label + ' 필요' });
@@ -2014,7 +2076,9 @@
   //   · 내 조건의 '면허직 포함' 토글 아래에서 직렬 칩으로 고른다(1건 이상 있는 직렬만 노출)
   //   · 공고 제목·모집분야·구분 문자열만 사용(외부 요청 0 · 데이터에 없는 직렬을 만들지 않는다)
   // =====================================================================
-  var LIC_CAT_ORDER = ['교사', '특수교사', '유치원/보육', '보건/간호', '영양', '사서', '상담', '약사', '사회복지', '의사', '기타 면허'];
+  // v8.7.4.20 — 판독 '필수 자격증'(다이제스트 LIC_X)도 직렬 판별에 함께 쓴다 → 판독으로 면허직이 된 44건이 '기타 면허'에 뭉치지 않는다.
+  //   새 직렬: 수의사 · 방사선사 · 임상(임상병리·임상심리·물리·작업치료) · 체육지도자 · 기록물 · 법무·회계
+  var LIC_CAT_ORDER = ['교사', '특수교사', '유치원/보육', '보건/간호', '영양', '사서', '상담', '약사', '사회복지', '의사', '수의사', '방사선사', '임상', '체육지도자', '기록물', '법무·회계', '기타 면허'];
   function licCatText(j) { return String((j && j.job) || '') + ' ' + String((j && j.title) || ''); }
   function licCatContext(j) {
     // '보건.의료' / '보건·의료' 는 병원 공고 대부분에 붙는 광범위 구분이라 직렬 판별에서 뺀다
@@ -2025,18 +2089,47 @@
     return false;
   }
   var LIC_CAT_DOCTOR_WORDS = ['의사', '의무직', '전문의', '진료과장', '촉탁의', '당직의', '전공의', '임상교수', '전임의', '진료교수', '교수요원', '레지던트', '예진의사', '관리의사', '진료의'];
-  function licenseCatOf(j) {
+  function licDigestText(j, digest) {
+    var dg = digest || (typeof LIVE_PARSED_DIGEST !== 'undefined' ? LIVE_PARSED_DIGEST : null);
+    var d = dg && j && j.id ? dg[j.id] : null;
+    return d ? String(d[PV_DI.LIC_X] || '') : '';
+  }
+  function licenseCatOf(j, digest) {
     if (!j) return '';
     var t = licCatText(j), c = licCatContext(j), tc = t + ' ' + c;
+    var dt = licDigestText(j, digest);
+    // ① 판독 '필수 자격증'이 있는 공고(판독으로 면허직이 된 44건 포함) → 자격증 문구에서 세부 직렬을 먼저 읽는다
+    if (dt) {
+      if (/수의사/.test(dt)) return '수의사';
+      if (/방사선사/.test(dt)) return '방사선사';
+      if (/약사|약무/.test(dt)) return '약사';
+      if (/사서/.test(dt)) return '사서';
+      if (/상담/.test(dt)) return '상담';
+      if (/사회복지사/.test(dt)) return '사회복지';
+      if (/임상병리|임상심리|정신건강임상|정신건강전문|물리치료|작업치료/.test(dt)) return '임상';
+      if (/간호/.test(dt)) return '보건/간호';
+      if (/의사\s*면허|의사자격|전문의|의사\s*면허증/.test(dt)) return '의사';
+      if (/보육교사|유치원\s*교사/.test(dt)) return '유치원/보육';
+      if (/정교사|교원\s*자격|교원자격증|직업능력개발훈련교사/.test(dt)) return '교사';
+      if (/기록물/.test(dt)) return '기록물';
+      if (/체육지도자|스포츠지도사/.test(dt)) return '체육지도자';
+      if (/변호사|회계사|세무사|노무사|변리사|법무사|감정평가사|공인중개사|건축사/.test(dt)) return '법무·회계';
+    }
+    // ② 판독 자격증이 없거나 위에서 못 가린 공고 → 직무명·제목·구분(cat)에서 직렬을 읽는다(기존 규칙)
     if (tc.indexOf('특수') !== -1) return '특수교사';
+    if (tc.indexOf('수의사') !== -1) return '수의사';
     if (t.indexOf('약사') !== -1 || t.indexOf('약무') !== -1 || c.indexOf('약무') !== -1) return '약사';
     if (tc.indexOf('영양') !== -1) return '영양';
     if (tc.indexOf('사서') !== -1) return '사서';
     if (tc.indexOf('상담') !== -1) return '상담';
     if (tc.indexOf('사회복지') !== -1) return '사회복지';
+    if (tc.indexOf('방사선사') !== -1) return '방사선사';
+    if (/임상병리|임상심리|정신건강임상|정신건강전문|물리치료|작업치료/.test(tc)) return '임상';
     if (t.indexOf('간호') !== -1 || t.indexOf('보건교사') !== -1 || c.indexOf('보건교사') !== -1 || t.indexOf('보건직') !== -1 || t.indexOf('보건관리') !== -1 || t.indexOf('보건의료') !== -1) return '보건/간호';
     if (licCatHasAny(t, LIC_CAT_DOCTOR_WORDS) || c.indexOf('의사직') !== -1 || c.indexOf('진료과장') !== -1) return '의사';
     if (tc.indexOf('유치원') !== -1 || tc.indexOf('보육') !== -1 || tc.indexOf('에듀케어') !== -1 || tc.indexOf('어린이집') !== -1) return '유치원/보육';
+    if (tc.indexOf('체육지도자') !== -1 || tc.indexOf('스포츠지도사') !== -1) return '체육지도자';
+    if (tc.indexOf('기록물') !== -1) return '기록물';
     return j.rule === 'teacher' ? '교사' : '기타 면허';
   }
   function licenseCatCounts(jobs) {
@@ -2317,6 +2410,9 @@
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
     kstNow: kstNow, isDeadlinePast: isDeadlinePast, isDdayTimePast: isDdayTimePast, shortDateKo: shortDateKo, dotDateKo: dotDateKo, liveScanCounts: liveScanCounts,
     LIC_CAT_ORDER: LIC_CAT_ORDER, licenseCatOf: licenseCatOf, licenseCatCounts: licenseCatCounts, licenseCatList: licenseCatList, sanitizeLicenseCats: sanitizeLicenseCats, licensePoolForCats: licensePoolForCats,
+    JOB_FIELDS: JOB_FIELDS, FIELD_TILE: FIELD_TILE, jobFieldOf: jobFieldOf, jobFieldTile: jobFieldTile,
+    sanitizeFeedMode: sanitizeFeedMode, filterJobsByField: filterJobsByField, prettyUnitName: prettyUnitName,
+    pvSeniorInfo: pvSeniorInfo, pvSeniorLabel: pvSeniorLabel,
     PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
     PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
     parsedChunkFileName: parsedChunkFileName, parsedIndexMap: parsedIndexMap,
@@ -2464,8 +2560,12 @@
     FIRST_GUIDE: 'njbeta.firstGuide.v1',       // v8.7.4.14 첫 진입 안내(1분 CTA 카드 · 3단계 진행 바) 상태 {s2, s3, dismissed}
     BADGE_TIPS: 'njbeta.badgeTips.v1',         // v8.7.4.14 판정 배지 첫 탭 1줄 툴팁을 이미 본 배지 종류 {avail, check, fail}
     LIC_RESET_V16: 'njbeta.licResetV87416',    // v8.7.4.16 한 번만 — 예전 테스트로 남은 면허직 기본값(교사 선택 등)을 기본값으로 되돌리는 가드
-    FONT_SCALE: 'njbeta.fontScale.v1'          // v8.7.4.17 글씨 크기 3단계('sm' | 'md' | 'lg') — 화면 표시 설정(조건 아님 · 조건 비우기와 무관)
+    FONT_SCALE: 'njbeta.fontScale.v1',         // v8.7.4.17 글씨 크기 3단계('sm' | 'md' | 'lg') — 화면 표시 설정(조건 아님 · 조건 비우기와 무관)
+    FEED_MODE: 'njbeta.feedMode.v1'            // v8.7.4.20 홈 보기 모드: 'match' 맞춤 조건(기본) | 'all' 전체 공고
   };
+  // v8.7.4.20 — 홈 2모드 토글 저장/불러오기 (기본 'match' = 조건 미달 숨김 · 기존 동작)
+  function loadFeedMode() { return sanitizeFeedMode(lsGet(LS.FEED_MODE)); }
+  function saveFeedMode(mode) { return lsSet(LS.FEED_MODE, sanitizeFeedMode(mode)); }
   // v8.7.4.14 — 첫 진입 안내 · 배지 툴팁 상태 로드/저장
   function loadFirstGuide() {
     try {
@@ -2710,6 +2810,9 @@
     homeLegacy: (typeof location !== 'undefined' && /[?&]view=judged/.test(location.search || '')),
     homeScan: 'all',              // (v8.7.3 호환 값 · v8.7.4 홈은 품질 컷 통과 공고만 — 상단 탭 없음)
     homeSort: 'deadline',         // v8.7.4 홈 정렬 칩: 'deadline' 마감임박순 | 'latest' 최신순
+    feedMode: loadFeedMode(),     // v8.7.4.20 홈 보기 모드: 'match' 맞춤 조건(기본 · 조건 미달 숨김) | 'all' 전체 공고(모든 활성 일반 공고)
+    fieldFilter: 'all',           // v8.7.4.20 직무 필터 칩: 'all' | JOB_FIELDS 11종 중 하나
+    includeClosedLegacy: false,   // v8.7.4.20 #37526 — 과거 스냅샷(43공고)의 마감 지난 공고는 기본 숨김(사용자가 켰을 때만 표시)
     homePartial: false,           // v8.7.4 '부분 추출 N건' 보기(기본 목록 제외된 4/9 이하)
     scanFilterOpen: false,        // 출처·지역·마감 필터 접힘 패널
     tipOpen: null,                // 내 조건 ? 말풍선 열림('lic' | 'preset' | null)
@@ -2834,9 +2937,12 @@
   function countsForShown() {
     // c.total·c.pro 는 표시 중인 전체(전문면허 포함), avail/cond/reject/hold 는 판정 대상(전문면허 제외)만 센다.
     var c = { avail: 0, cond: 0, reject: 0, hold: 0, saved: 0, total: 0, pro: 0, judged: 0 };
+    var nwC = kstNow();
     for (var i = 0; i < UNITS.length; i++) {
       var u = UNITS[i].unit;
       if (!isUnitShown(u)) continue;
+      // v8.7.4.20 #37526 — 마감 지난 스냅샷 공고의 단위는 '마감된 공고 포함' 전에는 세지 않는다
+      if (!state.includeClosedLegacy && legacyPostingExpired(UNITS[i].posting, nwC)) continue;
       c.total++;
       if (unitStatus(u.key)) c.saved++;
       if (isProUnit(u)) { c.pro++; continue; }   // 전문면허직은 요약 4칸 판정 숫자에 임의 합산하지 않는다
@@ -3053,7 +3159,7 @@
     if (open) {
       h.push('<div class="sp-open">');
       rows.forEach(function (x) {
-        h.push('<div class="sp-unit"><span class="u-org">' + esc(x.org) + '</span><span class="u-name">' + esc(x.unitName) + '</span>'
+        h.push('<div class="sp-unit"><span class="u-org">' + esc(x.org) + '</span><span class="u-name">' + esc(prettyUnitName(x.unitName)) + '</span>'
           + '<span class="badge st-' + verdictTone(x.status) + '">' + esc(verdictShort(x.status)) + '</span>' + ddayHtml(x.deadline, today) + '</div>');
       });
       if (!rows.length) h.push('<div class="sp-unit none">열리는 모집단위를 찾지 못했어요</div>');
@@ -3171,7 +3277,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -3202,7 +3308,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3220,7 +3326,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.20" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -3508,14 +3614,19 @@
   function homeFilteredJobs(includeFailed, now) {
     var st = state.liveG, today = todayStr();
     var nw = now || kstNow();
-    var pool = state.homePartial ? homePartialPool() : homeQualityPool();
+    var allMode = state.feedMode === 'all';
+    // v8.7.4.20 — '맞춤 조건'(기본): 판독 품질 컷 통과 공고 중 조건 미달 숨김(기존 동작 그대로)
+    //              '전체 공고': 활성 일반 공고 전체(판독 전·부분 추출·조건 미달 포함) — 직무 칩·검색·정렬과 함께 동작
+    var pool = state.homePartial ? homePartialPool() : (allMode ? LIVE_GENERAL : homeQualityPool());
     var q = licNorm(st.q || '');
+    var ff = state.fieldFilter || 'all';
     var list = [];
     for (var i = 0; i < pool.length; i++) {
       var j = pool[i];
       if (liveDeadlinePast(j, nw)) continue;   // v8.7.4.7 — 마감 날짜·시각이 지난 공고(지난 날짜 포함)는 기본 목록에서 숨김
       if (st.src !== 'all' && j.src !== st.src) continue;
       if (st.reg !== 'all' && liveRegList(j).indexOf(st.reg) === -1) continue;
+      if (ff !== 'all' && jobFieldOf(j) !== ff) continue;   // v8.7.4.20 직무 필터 칩
       if (q && licNorm([j.title, j.org, j.cat, j.job].join(' ')).indexOf(q) === -1) continue;
       if (st.dday !== 'all') {
         var dd = liveDday(j, today);
@@ -3532,7 +3643,7 @@
       if (pa !== pb) return pa - pb;
       return liveCompare(a, b);
     });
-    if (!state.homePartial && state.profileSet) {
+    if (!state.homePartial && state.profileSet && !allMode) {
       // 판정 노출 순서: 지원 가능 → 확인 필요 → 조건 미달은 기본 목록에서 완전 숨김
       var rank = { avail: 0, check: 1, fail: 2 };
       var tagged = list.map(function (j, idx) { return { j: j, idx: idx, v: liveVerdictOf(j.id) }; });
@@ -3542,7 +3653,8 @@
     }
     return list;
   }
-  var TILE_TONE = { '시설': 't-facility', '복지': 't-welfare', '연구': 't-research', '기술': 't-tech', '행정': 't-admin', '교육': 't-edu', '의료': 't-care', '문화': 't-culture', '금융': 't-fin', '운전': 't-tech', '급식': 't-welfare', '일반': 't-admin' };
+  // v8.7.4.20 — 타일 11종(경영·임원=임원 / 사무·행정=행정 / IT·전산=전산 …) · 옛 표기도 방어용으로 남긴다
+  var TILE_TONE = { '임원': 't-fin', '행정': 't-admin', '전산': 't-facility', '연구': 't-research', '기술': 't-tech', '의료': 't-care', '복지': 't-welfare', '문화': 't-culture', '교육': 't-edu', '현장': 't-welfare', '기타': 't-admin', '시설': 't-facility', '운전': 't-tech', '급식': 't-welfare', '금융': 't-fin', '일반': 't-admin' };
   function homeBadgeHtml(v) {
     // v8.7.4.14 — data-badge: 첫 탭 때 1줄 툴팁(배지 종류당 1회 · 홈 카드 안에서만)
     if (!v) return '<span class="vd plain">원문 판독</span>';
@@ -3673,7 +3785,7 @@
     var gap = followedGapHint(j, LIVE_PARSED_DIGEST, state.profileSet ? state.profile : null);
     var gapCls = !state.profileSet || !d ? 'plain' : (v && v.status === PV_FAIL ? 'no' : 'chk');
     var gapKind = v ? v.status : (d ? 'parsed' : 'unparsed');
-    var tile = d ? (d[PV_DI.TILE] || '일반') : '';
+    var tile = d ? (d[PV_DI.TILE] || jobFieldTile(j)) : jobFieldTile(j);
     var emp = liveEmpOf(j);
     var h = [];
     h.push('<article class="lcard v874 fcard" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="' + esc(j.track) + '" data-vs="' + esc(v ? v.status : '') + '" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
@@ -3682,6 +3794,7 @@
     h.push('<div class="crow1">' + (v ? homeBadgeHtml(v) : (d ? '<span class="vd plain">원문 판독</span>' : '<span class="vd plain">원문 확인</span>')) + homeDdayLine(j, d || [], today) + homeStarHtml(j) + '</div>');
     h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    if (j.job) h.push('<div class="sub-unit"><span class="su-l">모집단위</span>' + esc(prettyUnitName(j.job)) + '</div>');
     if (gap) h.push('<div class="gap-hint ' + gapCls + '" data-gap="' + esc(gapKind) + '">' + esc(gap) + '</div>');
     if (d) {
       h.push('<div class="facts">'
@@ -3716,11 +3829,14 @@
       h.push('</section>');
       return h.join('');
     }
-    var jobs = followedActiveList(now);
+    var jobsAll = followedActiveList(now);
+    // v8.7.4.20 — ★ 관심 기관 보기에서도 직무 필터 칩이 함께 동작(찜한 기관 공고를 직무로 좁혀 본다)
+    h.push(renderFieldChipsHtml());
+    var jobs = (state.fieldFilter && state.fieldFilter !== 'all') ? filterJobsByField(jobsAll, state.fieldFilter) : jobsAll;
     var total = jobs.length;
     var shown = jobs.slice(0, state.followedLimit || LIVE_PAGE_SIZE);
     h.push('<div class="follow-head"><div class="fh-l"><span class="fh-ic" aria-hidden="true">' + SVG_STAR_ON + '</span><b>관심 기관</b> <span class="fh-n" id="followedTotal">' + fmtNum(total) + '건</span></div>'
-      + '<span class="fh-r">' + fmtNum(followed.length) + '곳 찜 · 조건과 상관없이 전부</span></div>');
+      + '<span class="fh-r">' + fmtNum(followed.length) + '곳 찜 · 조건과 상관없이 전부' + ((state.fieldFilter && state.fieldFilter !== 'all') ? (' · ' + esc(state.fieldFilter)) : '') + '</span></div>');
     if (!total) {
       // v8.7.4.14 — ★ 관심 기관 필터가 0건일 때 원탭 출구(관심 기관 해제)
       h.push('<div class="live-empty" id="followedEmpty"><b>찜한 기관의 진행 중인 공고가 없어요</b><span>새 공고가 올라오면 여기에 모여요.</span>'
@@ -3745,7 +3861,8 @@
     var d = LIVE_PARSED_DIGEST[j.id] || [];
     var req = pvDigestReq(d);
     var v = state.profileSet ? liveVerdictOf(j.id) : null;
-    var tile = d[PV_DI.TILE] || '일반';
+    var tile = d[PV_DI.TILE] || jobFieldTile(j);
+    var fld = jobFieldOf(j);
     // v8.7.4.1 핫픽스: '✓ 지원 가능' 카드에서는 배지·미니 체크('학력 ✓ · 경력 ✓')와 중복되는 초록 한 줄('확인된 요건 모두 충족…')을 그리지 않는다.
     // v8.7.4.2: 같은 이유로 '✓ 지원 가능' 카드에서는 미니 체크 행(.minis '학력 ✓ · 경력 ✓')도 그리지 않는다(배지가 자격을 대신 · 상세 1:1 대조·원문 근거는 유지).
     // pvVerdict.core 는 상세 시트 배너에서 그대로 쓰고, '? 확인 필요' 1줄 사유·미니 체크는 카드에 유지한다.
@@ -3758,6 +3875,13 @@
     h.push('<div class="crow1">' + homeBadgeHtml(v) + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
     h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    // v8.7.4.20 #37550 — ③ 모집단위명: 공고 이름 바로 아래 보조 줄(API 직무명이 있을 때만)
+    if (j.job) h.push('<div class="sub-unit"><span class="su-l">모집단위</span>' + esc(prettyUnitName(j.job)) + '</div>');
+    // v8.7.4.20 — 고위직(경영·임원)은 '임원·개방형' 라벨 + 판독 경력 요건이 명확한 고경력(5년+)이면 '고경력 7~10년+' 한눈 요약
+    if (fld === '경영·임원' || tile === '임원') {
+      var sinfo = (d[PV_DI.EXP_T] === 0) ? pvSeniorInfo(d[PV_DI.EXP_X] || '') : null;
+      h.push('<div class="exec-hint"><span class="ex-lab">임원·개방형</span>' + (sinfo ? '<span class="ex-yr">' + esc(pvSeniorLabel(sinfo)) + '</span>' : '') + '</div>');
+    }
     if (core) h.push('<div class="core' + (coreCls ? ' ' + coreCls : '') + '">' + esc(core) + '</div>');
     h.push('<div class="facts">'
       + '<div class="fact"><span class="fk">채용</span><span class="fv">' + esc(d[PV_DI.COUNT] || '—') + '</span></div>'
@@ -3784,7 +3908,7 @@
     var ok = d[PV_DI.OK] | 0;
     var dd = liveDday(j, today);
     var core = '확인된 항목이 적어요 — 원문에서 직접 확인';
-    var tile = d[PV_DI.TILE] || '일반';
+    var tile = d[PV_DI.TILE] || jobFieldTile(j);
     var h = [];
     h.push('<article class="lcard v874 partial" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-track="general" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
     h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
@@ -3792,6 +3916,7 @@
     h.push('<div class="crow1"><span class="vd pm">부분 추출</span>' + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
     h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    if (j.job) h.push('<div class="sub-unit"><span class="su-l">모집단위</span>' + esc(prettyUnitName(j.job)) + '</div>');
     h.push('<div class="core">' + esc(core) + '</div>');
     var hasDt = !dd.rolling;
     h.push('<div class="facts two">'
@@ -3802,14 +3927,44 @@
     h.push('</div></article>');
     return h.join('');
   }
+  // v8.7.4.20 — '전체 공고' 모드 카드 라우터: 판독 전 → 원문 확인 카드 · 부분 추출 → 부분 추출 카드 · 품질 컷 통과 → 판정 카드
+  function homeCardFor(j, today) {
+    var d = LIVE_PARSED_DIGEST[j.id];
+    if (!d) return homeRawCardHtml(j, today);
+    if ((d[PV_DI.OK] | 0) < QUALITY_CUT_MIN) return homePartialCardHtml(j, today);
+    return homeCardHtml(j, today);
+  }
+  function homeRawCardHtml(j, today) {
+    // v8.7.4.20 — '전체 공고' 모드 전용: 첨부 판독 전 활성 공고 카드(판정 배지 대신 '원문 확인' · 타일은 직무 분류)
+    var tile = jobFieldTile(j);
+    var emp = liveEmpOf(j);
+    var pay = livePayText(j);
+    var h = [];
+    h.push('<article class="lcard v874 raw" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-src="' + esc(j.src) + '" data-reg="' + esc(j.reg) + '" data-track="general" data-vs="" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
+    h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
+    h.push('<div class="cbody">');
+    h.push('<div class="crow1"><span class="vd plain">원문 확인</span>' + homeDdayLine(j, [], today) + homeStarHtml(j) + '</div>');
+    h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
+    h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
+    if (j.job) h.push('<div class="sub-unit"><span class="su-l">모집단위</span>' + esc(prettyUnitName(j.job)) + '</div>');
+    h.push('<div class="core">첨부 공고문 판독 전 — 요건은 원문에서 확인</div>');
+    h.push('<div class="facts two">'
+      + '<div class="fact"><span class="fk">근무지</span><span class="fv">' + esc(liveRegOf(j)) + '</span></div>'
+      + '<div class="fact"><span class="fk">고용</span><span class="fv">' + esc(emp.text || '원문 확인') + '</span></div>'
+      + '</div>');
+    h.push('<div class="cfoot">' + (pay ? '<span class="dr">' + esc(pay) + '</span>' : '') + '<span class="link">공고 상세 ›</span></div>');
+    h.push('</div></article>');
+    return h.join('');
+  }
   function homeListWrapHtml(now) {
     var st = state.liveG;
+    var allMode = state.feedMode === 'all';
     var filtered = homeFilteredJobs(false, now);
     var total = filtered.length;
     var shown = filtered.slice(0, st.limit);
-    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all');
+    var ffOn = !!(state.fieldFilter && state.fieldFilter !== 'all');
+    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all' || ffOn);
     var partialN = homePartialCount(LIVE_GENERAL, LIVE_PARSED_DIGEST, now);
-    var qualityN = homeQualityPool().length;
     var today = todayStr();
     var h = [];
     var cntTxt;
@@ -3818,13 +3973,15 @@
     } else {
       // v8.7.4.13 — 내부 판독 품질 기준(품질 컷 5/9↑) 문구 제거: 건수만 간단하게
       cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건';
+      if (allMode) cntTxt += ' · 전체 공고';
+      if (ffOn) cntTxt += ' · ' + esc(state.fieldFilter);
       if (st.q) cntTxt += ' · 검색어 “' + esc(st.q) + '”';
       if (shown.length < total) cntTxt += ' · ' + fmtNum(shown.length) + '건 표시';
     }
     var right = '';
     if (!state.homePartial) {
       right += '<span class="cond-chip' + (state.profileSet ? ' on' : '') + '">' + (state.profileSet ? esc(homeCondLabel()) : '내 조건 입력 전') + '</span>';
-      if (partialN > 0 && !hasFilter) right += '<button type="button" class="link-btn partial-link" data-action="home-partial">부분 추출 ' + partialN + '건 ›</button>';
+      if (partialN > 0 && !hasFilter && !allMode) right += '<button type="button" class="link-btn partial-link" data-action="home-partial">부분 추출 ' + partialN + '건 ›</button>';
     }
     h.push('<div class="live-meta scan-meta"><span class="meta-l">' + cntTxt + '</span><span class="meta-r">' + right
       + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</span></div>');
@@ -3832,22 +3989,23 @@
       var nA = 0, nC = 0, nF = 0;
       var fullList = homeFilteredJobs(true, now);
       for (var fi2 = 0; fi2 < fullList.length; fi2++) { var vf = liveVerdictOf(fullList[fi2].id); if (vf && vf.status === PV_AVAIL) nA++; else if (vf && vf.status === PV_CHECK) nC++; else if (vf && vf.status === PV_FAIL) nF++; }
-      h.push('<div class="scan-counts" id="homeVerdictCounts">지원 가능 <b>' + nA + '</b> · 확인 필요 <b>' + nC + '</b>' + (nF > 0 ? ' · 조건 미달 ' + nF + '건은 기본 목록에서 숨김' : '') + '</div>');
+      h.push('<div class="scan-counts" id="homeVerdictCounts">지원 가능 <b>' + nA + '</b> · 확인 필요 <b>' + nC + '</b>'
+        + (allMode ? (' · 조건 미달 <b>' + nF + '</b>' + ((total - nA - nC - nF) > 0 ? ' · 판독 전 <b>' + (total - nA - nC - nF) + '</b>' : '')) : (nF > 0 ? ' · 조건 미달 ' + nF + '건은 기본 목록에서 숨김' : '')) + '</div>');
     }
     if (!shown.length) {
-      if (state.profileSet && !state.homePartial) {
+      if (state.profileSet && !state.homePartial && !allMode && !ffOn) {
         // v8.7.4.14 — 0건일 때 원탭 출구 카드(지금 막고 있는 요인에 맞는 버튼만)
         h.push(zeroEscapeHtml());
       } else {
         var emptyMsg;
-        if (hasFilter) emptyMsg = '검색어·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.';
+        if (hasFilter) emptyMsg = '검색어·직무·출처·지역·마감 필터를 바꾸거나 필터 초기화를 눌러 주세요.';
         else emptyMsg = '표시할 공고가 없어요.';
         h.push('<div class="live-empty"><b>조건에 맞는 공고가 없어요</b><span>' + emptyMsg + '</span>'
           + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="general">필터 초기화</button>' : '') + '</div>');
       }
     } else {
       h.push('<div class="live-cards v874-cards" id="liveGCards">');
-      for (var k = 0; k < shown.length; k++) h.push(state.homePartial ? homePartialCardHtml(shown[k], today) : homeCardHtml(shown[k], today));
+      for (var k = 0; k < shown.length; k++) h.push(state.homePartial ? homePartialCardHtml(shown[k], today) : homeCardFor(shown[k], today));
       h.push('</div>');
     }
     if (total > shown.length) {
@@ -3856,6 +4014,26 @@
     } else if (total > 0) {
       h.push('<div class="live-end">' + fmtNum(total) + '건 모두 표시했어요</div>');
     }
+    return h.join('');
+  }
+  // v8.7.4.20 — 홈 2모드 토글(맞춤 조건 | 전체 공고 · Toss풍 세그먼트) + 직무 필터 칩(가로 스크롤 1줄)
+  function renderFeedModeHtml() {
+    var m = state.feedMode === 'all' ? 'all' : 'match';
+    return '<div class="feed-mode seg" id="feedMode" role="group" aria-label="공고 보기 모드">'
+      + '<button type="button" class="' + (m === 'match' ? 'on' : '') + '" data-action="feed-mode" data-val="match" aria-pressed="' + (m === 'match' ? 'true' : 'false') + '">맞춤 조건</button>'
+      + '<button type="button" class="' + (m === 'all' ? 'on' : '') + '" data-action="feed-mode" data-val="all" aria-pressed="' + (m === 'all' ? 'true' : 'false') + '">전체 공고</button>'
+      + '</div>';
+  }
+  function renderFieldChipsHtml() {
+    var cur = state.fieldFilter || 'all';
+    var h = [];
+    h.push('<div class="field-chips" id="fieldChips" role="group" aria-label="직무 필터">');
+    h.push('<button type="button" class="field-chip' + (cur === 'all' ? ' on' : '') + '" data-action="field-filter" data-val="all" aria-pressed="' + (cur === 'all' ? 'true' : 'false') + '">전체</button>');
+    for (var i = 0; i < JOB_FIELDS.length; i++) {
+      var f = JOB_FIELDS[i], on = cur === f;
+      h.push('<button type="button" class="field-chip' + (on ? ' on' : '') + '" data-action="field-filter" data-val="' + esc(f) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(f) + '</button>');
+    }
+    h.push('</div>');
     return h.join('');
   }
   function renderLiveScanSection(today, now) {
@@ -3880,6 +4058,9 @@
     h.push('<button type="button" class="cond-btn" data-action="goto-profile" aria-label="내 조건 설정으로 이동">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.4"/><circle cx="8" cy="17" r="2.4"/></svg>내 조건</button>');
     h.push('</div>');
+    // v8.7.4.20 — 홈 보기 모드 토글(맞춤 조건 | 전체 공고) + 직무 필터 칩(가로 스크롤 1줄) — 검색줄 바로 아래
+    h.push(renderFeedModeHtml());
+    h.push(renderFieldChipsHtml());
     // ① 상시 차별점 1줄 → v8.7.4.12 홈 첫 줄 히어로(homeHeroHtml)의 서브라인으로 이동(중복 제거 · 문구 그대로)
     // ② 정렬 칩 2개만 (상단 탭 제거)
     h.push('<div class="sort-chips" role="group" aria-label="공고 정렬">');
@@ -3892,10 +4073,12 @@
     // v8.7.4.2 — SPEC UP 카드를 실시간 홈에도 바로(정렬 칩 아래 · 목록 메타 위). 조건 입력 + 후보 1개 이상일 때만.
     h.push(specupLiveCardHtml());
     h.push('<div id="liveGListWrap">' + homeListWrapHtml(now) + '</div>');
+    // v8.7.4.20 #37526 — 이 라벨의 '지원 가능 N'은 과거 43공고 스냅샷(beta_jobs.js)이 아니라 실시간 홈 판정에서 센다
     var legLabel = '원문 판정 43공고 · 스펙업 추천 보기';
     if (state.profileSet) {
-      var cc = countsForShown();
-      legLabel = '내 조건 맞춤 판정(지원 가능 ' + cc.avail + ') · 원문 판정 43공고 · 스펙업 추천 보기';
+      var cc = 0, legList = homeFilteredJobs(true, now);
+      for (var li = 0; li < legList.length; li++) { var lv = liveVerdictOf(legList[li].id); if (lv && lv.status === PV_AVAIL) cc++; }
+      legLabel = '내 조건 맞춤 판정(지원 가능 ' + cc + ') · 원문 판정 43공고 · 스펙업 추천 보기';
     }
     h.push('<button type="button" class="scan-legacy-btn" data-action="home-legacy">' + esc(legLabel) + ' ›</button>');
     h.push('<div class="foot-note">수집 ' + esc(LIVE_N.snapshot) + ' · 판독 ' + fmtNum(homeQualityPool().length) + '건 · 저장은 이 브라우저에만</div>');
@@ -3999,11 +4182,22 @@
     el.innerHTML = h.join('');
   }
 
+  // v8.7.4.20 #37526 — beta_jobs.js(2026-12-25 스냅샷) 공고의 마감 경과 판정(KST): 마감일 지난 공고는 기본 숨김
+  function legacyPostingExpired(p, now) {
+    if (!p || !p.deadline || !p.deadline.date) return false;
+    return isDeadlinePast(p.deadline.date, p.deadline.time || '', now || kstNow());
+  }
+  function legacyClosedCount(now) {
+    var nw = now || kstNow(), n = 0;
+    for (var i = 0; i < POSTINGS.length; i++) if (legacyPostingExpired(POSTINGS[i], nw)) n++;
+    return n;
+  }
   function renderLegacyHome(today) {
     // v8.7.3 계층화 — 기존 '원문 판정 완료 43공고 · 내 조건 맞춤 판정 · 스펙업 추천' 화면 그대로 보존(정보 삭제 0%)
     var isSet = state.profileSet;
     var c = countsForShown();
     var h = [];
+    var nwLegacy = kstNow();
 
     // v8.5 — 홈 대청소: '전문면허직 포함' 토글 카드는 내 조건 탭('전문면허직 공고 보기')으로 이동했다.
     h.push('<div class="home-meta"><button type="button" class="home-back" data-action="home-scan" aria-label="공고 판정 카드 목록으로 돌아가기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span>2026-12-25 스냅샷</span><span class="hm-dot">·</span><button type="button" data-action="open-info">기준 보기 ↗</button></div>');
@@ -4073,10 +4267,11 @@
       h.push('</div>');
     }
 
-    // 게시글 목록
+    // 게시글 목록 — v8.7.4.20 #37526: 마감 지난 공고는 기본 숨김('마감된 공고 포함'을 사용자가 켰을 때만)
     var list = [];
     for (var i = 0; i < POSTINGS.length; i++) {
       var p = POSTINGS[i];
+      if (!state.includeClosedLegacy && legacyPostingExpired(p, nwLegacy)) continue;
       if (!isSet) {
         list.push({ p: p, units: p.units.filter(isUnitShown) });
         continue;
@@ -4115,6 +4310,12 @@
         return '<button type="button" class="' + (sort === o.k ? 'on' : '') + '" data-action="set-sort" data-sort="' + o.k + '">' + o.label + '</button>';
       }).join('')
       + '</span></div>');
+    // v8.7.4.20 #37526 — 마감 지난 공고 기본 숨김 + 명시적 '마감된 공고 포함' 토글
+    var closedN = legacyClosedCount(nwLegacy);
+    if (closedN > 0) {
+      h.push('<div class="legacy-closed-row" id="legacyClosedRow"><span>' + (state.includeClosedLegacy ? ('마감된 공고 ' + closedN + '건 포함 표시 중') : ('마감된 공고 ' + closedN + '건은 숨겼어요')) + '</span>'
+        + '<button type="button" class="link-btn" data-action="toggle-closed-legacy" aria-pressed="' + (state.includeClosedLegacy ? 'true' : 'false') + '">' + (state.includeClosedLegacy ? '마감된 공고 숨기기' : '마감된 공고 포함 보기') + '</button></div>');
+    }
 
     if (!list.length) {
       if (isSet && state.filter === 'avail') {
@@ -4220,7 +4421,7 @@
     var visPro = visibleUnits.filter(isProUnit).length;
     var dd = ddayInfo(p.deadline.date, today);
     var ku = keyUnitFor(visibleUnits);
-    var kuText = ku ? (ku.name + (visibleUnits.length > 1 ? ' 외 ' + (visibleUnits.length - 1) + '개 단위' : '')) : '';
+    var kuText = ku ? (prettyUnitName(ku.name) + (visibleUnits.length > 1 ? ' 외 ' + (visibleUnits.length - 1) + '개 단위' : '')) : '';
     var kv = (isSet && ku) ? state.verdicts[ku.key] : null;
     var h = [];
     h.push('<article class="pcard' + (open ? ' open' : '') + '" data-pid="' + esc(p.id) + '">');
@@ -4232,8 +4433,9 @@
       + '<span class="pcard-flags">'
       + (isSet && pc.avail ? '<span class="pbadge-avail">✓ 지원 가능 ' + pc.avail + '</span>' : '')
       + ddayHtml(p.deadline.date, today) + '</span></span>');
-    if (kuText) h.push('<span class="pkey">' + esc(kuText) + '</span>');
+    // v8.7.4.20 #37550 — 카드 위계: ① 기관명(위) ② 공고 이름(굵고 큰 메인) ③ 모집단위명(바로 아래 보조 줄·배지)
     h.push('<span class="ptitle">' + esc(p.title) + '</span>');
+    if (kuText) h.push('<span class="pkey"><span class="pkey-l">모집단위</span>' + esc(kuText) + '</span>');
     h.push(summaryChipsHtml(p));
     if (kv) {
       // v8.5.3 — '<b>가능</b> (근거)' 패턴: 라벨 굵게 + 근거는 괄호로
@@ -4312,7 +4514,7 @@
       evUnits.forEach(function (u) {
         var v = state.verdicts[u.key] || null;
         h.push('<li class="ev-row" data-key="' + esc(u.key) + '">');
-        h.push('<div class="ev-name"><span>' + esc(u.name) + '</span>' + (v ? badgeHtml(v.status) : '') + '</div>');
+        h.push('<div class="ev-name"><span>' + esc(prettyUnitName(u.name)) + '</span>' + (v ? badgeHtml(v.status) : '') + '</div>');
         if (v) {
           h.push('<div class="orig-rule">' + (v.failed_rules || []).map(function (c) { return '<span class="rule-code">' + esc(c) + '</span>'; }).join('') + esc(plainRuleReason(v.reason)) + '</div>');
         }
@@ -4340,7 +4542,7 @@
     h.push('<li class="unit-row pro-unit' + (localReveal ? ' excluded-unit' : '') + '" data-key="' + esc(u.key) + '">');
     h.push('<div class="unit-line">');
     h.push('<button type="button" class="unit-main" data-action="open-unit" data-key="' + esc(u.key) + '">');
-    h.push('<span class="uname">' + esc(u.name) + '</span>');
+    h.push('<span class="uname">' + esc(prettyUnitName(u.name)) + '</span>');
     h.push('<span class="umeta">' + (u.headcount == null ? '' : esc(u.headcount) + '명 · ') + esc((u.region || []).join('·') || '지역 미상') + ' · ' + esc(u.employment_type) + '</span>');
     h.push('<span class="unit-flag-row"><span class="tag-lic">전문면허직' + (matched ? ' · ' + esc(matched) : '') + '</span></span>');
     h.push('</button>');
@@ -4362,7 +4564,7 @@
     h.push('<li class="unit-row' + (excluded ? ' excluded-unit' : '') + '" data-key="' + esc(u.key) + '">');
     h.push('<div class="unit-line">');
     h.push('<button type="button" class="unit-main" data-action="open-unit" data-key="' + esc(u.key) + '">');
-    h.push('<span class="uname">' + esc(u.name) + '</span>');
+    h.push('<span class="uname">' + esc(prettyUnitName(u.name)) + '</span>');
     h.push('<span class="umeta">' + (u.headcount == null ? '' : esc(u.headcount) + '명 · ') + esc((u.region || []).join('·') || '지역 미상') + ' · ' + esc(u.employment_type) + '</span>');
     if (excluded) h.push('<span class="unit-flag-row">' + licTagHtml(u) + '</span>');
     if (v) h.push('<span class="ueasy t-' + verdictTone(v.status) + '">' + easySummaryHtml(v.status, easyReason(u, state.profile, v)) + '</span>');   // v8.5.3 — 카드와 같은 '<b>라벨</b> (근거)' 패턴
@@ -4441,7 +4643,7 @@
         ? '<span class="pro-dash lg" role="img" aria-label="' + esc(PRO_DASH_ARIA) + '" title="' + esc(PRO_DASH_ARIA) + '">' + esc(PRO_DASH) + '</span>'
         : ((isSet && v ? badgeHtml(v.status, true) : '') + licTagHtml(u))) + ddayHtml(p.deadline.date, today) + '</div>');
     h.push('<div class="d-org">' + esc(p.org) + '</div>');
-    h.push('<h1 class="d-title">' + esc(u.name) + '</h1>');
+    h.push('<h1 class="d-title">' + esc(prettyUnitName(u.name)) + '</h1>');
     if (isProUnit(u)) {
       // v8.3 — 전문면허직 상세: 반복 문구 대신 중립 대시 '—' + 1줄 안내(— 표시는 원문 확인 필요) + '원문 보기 ↗' 1개
       h.push('<div class="d-reason pro"><b class="dr-status pro">' + esc(PRO_DASH_NOTE) + '</b><span class="dr-easy">' + esc(PRO_DETAIL_BODY) + '</span>'
@@ -4691,7 +4893,7 @@
     h.push(orgMarkHtml(p.org));
     h.push('<div class="di-body">');
     h.push('<div class="di-top"><span class="di-org">' + esc(p.org) + '</span><span class="di-flags">' + ddayHtml(p.deadline.date, today) + plannerBestBadge(info.best) + '</span></div>');
-    if (info.ku) h.push('<div class="di-key">' + esc(info.ku.name) + (info.shown.length > 1 ? ' <small>외 ' + (info.shown.length - 1) + '개 단위</small>' : '') + '</div>');
+    if (info.ku) h.push('<div class="di-key">' + esc(prettyUnitName(info.ku.name)) + (info.shown.length > 1 ? ' <small>외 ' + (info.shown.length - 1) + '개 단위</small>' : '') + '</div>');
     else h.push('<div class="di-key">' + esc(p.title) + '</div>');
     h.push('<div class="di-meta">');
     h.push(plannerFavBtn(p, info, x.availKeys));
@@ -5041,7 +5243,7 @@
     var h = [];
     h.push('<div class="st-card" data-key="' + esc(u.key) + '" data-mark="' + esc(mark) + '">');
     h.push('<div class="sc-top"><div style="min-width:0"><div class="sc-org">' + esc(p.org) + ' · ' + esc(p.id) + '</div>'
-      + '<div class="sc-name">' + esc(u.name) + '</div>'
+      + '<div class="sc-name">' + esc(prettyUnitName(u.name)) + '</div>'
       + '<div class="sc-meta">' + esc(fmtDateKo(p.deadline.date)) + (p.deadline.time ? ' ' + esc(p.deadline.time) : '') + ' · ' + esc(u.employment_type) + ' · ' + esc((u.region || []).join('·')) + '</div></div>'
       + '<div class="sc-side">' + (v ? badgeHtml(v.status) : '') + ddayHtml(p.deadline.date, today) + '</div></div>');
     h.push('<div class="sc-actions">');
@@ -6320,6 +6522,24 @@
       render();
       var hms = $('main'); if (hms) hms.scrollTop = 0;
     }
+    else if (action === 'feed-mode') {
+      // v8.7.4.20 — 맞춤 조건(기본) ↔ 전체 공고 토글 · localStorage njbeta.feedMode.v1 저장
+      state.feedMode = sanitizeFeedMode(el.dataset.val);
+      saveFeedMode(state.feedMode);
+      state.homePartial = false;
+      state.liveG.limit = LIVE_PAGE_SIZE;
+      state.followedLimit = LIVE_PAGE_SIZE;
+      render();
+      var hfm = $('main'); if (hfm) hfm.scrollTop = 0;
+    }
+    else if (action === 'field-filter') {
+      // v8.7.4.20 — 직무 필터 칩(가로 스크롤 1줄) · 전체/맞춤 모드·검색·관심 기관과 함께 동작
+      var ffv = el.dataset.val || 'all';
+      state.fieldFilter = (ffv !== 'all' && JOB_FIELDS.indexOf(ffv) !== -1) ? ffv : 'all';
+      state.liveG.limit = LIVE_PAGE_SIZE;
+      state.followedLimit = LIVE_PAGE_SIZE;
+      render();
+    }
     else if (action === 'home-partial') {
       state.homePartial = true; state.scanFilterOpen = false; state.liveG.limit = LIVE_PAGE_SIZE;
       render();
@@ -6405,6 +6625,7 @@
     }
     else if (action === 'scan-filter-toggle') { state.scanFilterOpen = !state.scanFilterOpen; render(); }
     else if (action === 'home-legacy') { state.homeLegacy = true; render(); var hm1 = $('main'); if (hm1) hm1.scrollTop = 0; }
+    else if (action === 'toggle-closed-legacy') { state.includeClosedLegacy = !state.includeClosedLegacy; render(); }
     else if (action === 'home-scan') { state.homeLegacy = false; state.homePartial = false; render(); var hm2 = $('main'); if (hm2) hm2.scrollTop = 0; }
     else if (action === 'open-live') { openLiveSheet(el.dataset.lid); }
     else if (action === 'live-like' || action === 'live-apply' || action === 'live-to-applied' || action === 'live-to-saved' || action === 'live-remove') {
@@ -6693,6 +6914,7 @@
     // v8.7.2 — (아래는 변경 없음) 실시간 목록 필터 초기화 때 내 조건 직렬 선택은 유지한다(위 ‘직렬 선택 해제’로만 해제).
     else if (action === 'live-reset') {
       resetLiveFilters(el.dataset.track === 'license' ? 'license' : 'general');
+      if (el.dataset.track !== 'license') state.fieldFilter = 'all';   // v8.7.4.20 직무 필터도 함께 초기화
       render();
     }
     else if (action === 'live-more') {
