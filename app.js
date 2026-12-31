@@ -1850,6 +1850,16 @@
     }
     return out;
   }
+  // v8.7.4.15 — 선택 직렬(licenseCats)만 담은 면허직 풀(빈 배열 = 전체 면허직).
+  //   집중 피드 헤더 건수·출처/지역 필터 건수가 모두 이 풀을 쓴다(전체 708 숫자제거).
+  function licensePoolForCats(cats, pool) {
+    var cs = sanitizeLicenseCats(cats || []);
+    var src = pool || LIVE_LICENSE || [];
+    if (!cs.length) return src;
+    var out = [];
+    for (var i = 0; i < src.length; i++) if (cs.indexOf(licenseCatOf(src[i])) !== -1) out.push(src[i]);
+    return out;
+  }
 
   // =====================================================================
   // v8.6.1 — 자격증 검색 순수 헬퍼 (공백 무시 · 한글 초성 · 전문면허 분리 · 직접 추가 이름 정리)
@@ -2097,7 +2107,7 @@
     fmtNum: fmtNum, decodeLive: decodeLive, liveIsRolling: liveIsRolling, liveDday: liveDday,
     liveCompare: liveCompare, liveFilterJobs: liveFilterJobs, liveCountBy: liveCountBy, liveInterleaveByRule: liveInterleaveByRule,
     kstNow: kstNow, isDeadlinePast: isDeadlinePast, isDdayTimePast: isDdayTimePast, shortDateKo: shortDateKo, dotDateKo: dotDateKo, liveScanCounts: liveScanCounts,
-    LIC_CAT_ORDER: LIC_CAT_ORDER, licenseCatOf: licenseCatOf, licenseCatCounts: licenseCatCounts, licenseCatList: licenseCatList, sanitizeLicenseCats: sanitizeLicenseCats,
+    LIC_CAT_ORDER: LIC_CAT_ORDER, licenseCatOf: licenseCatOf, licenseCatCounts: licenseCatCounts, licenseCatList: licenseCatList, sanitizeLicenseCats: sanitizeLicenseCats, licensePoolForCats: licensePoolForCats,
     PARSED_FIELD_ORDER: PARSED_FIELD_ORDER, PARSED_STATUS: PARSED_STATUS, parsedFields: parsedFields, parsedSummary: parsedSummary,
     PARSED_CHUNK_VERSION: PARSED_CHUNK_VERSION, PARSED_CHUNK_PREFIX: PARSED_CHUNK_PREFIX,
     parsedChunkFileName: parsedChunkFileName, parsedIndexMap: parsedIndexMap,
@@ -2486,7 +2496,8 @@
     //   기존 둘 중 하나라도 켜져 있었으면 켜진 것으로 이어받는다.
     showLicenseFact: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
     showProLicense: lsGet(LS.LICENSE_FACT) === '1' || lsGet(LS.PRO_LICENSE) === '1',
-    homeTrack: 'general',   // 'general' | 'license' — v8.7.4.15: 첫 화면은 항상 일반 공고 먼저(면허직 포함 ON이어도 탭은 홈에서 직접 전환)
+    homeTrack: 'general',   // 'general' | 'license' — v8.7.4.15: 직렬 미선택이면 일반 공고 먼저(선택된 직렬이 있으면 집중 피드)
+    licenseGeneralView: false,   // v8.7.4.15 — 집중 면허직 피드에서 '일반 채용공고도 보기'로 넘어간 상태
     licenseCats: loadLicenseCats(),   // v8.7.2 — 면허직 직렬 선택(다중 · 빈 배열 = 전체 면허직)
     liveG: { q: '', src: 'all', reg: 'all', dday: 'all', limit: LIVE_PAGE_SIZE },
     liveL: { q: '', src: 'all', reg: 'all', dday: 'all', rule: 'all', limit: LIVE_PAGE_SIZE },
@@ -2988,9 +2999,9 @@
     state.showProLicense = on;
     lsSet(LS.LICENSE_FACT, on ? '1' : '0');
     lsSet(LS.PRO_LICENSE, on ? '1' : '0');
-    // v8.7.4.15 — 켤 때는 홈 트랙을 건드리지 않는다(홈 첫 화면은 일반 공고 유지 · 탭은 홈에서 직접 전환). 끌 때만 면허직 탭이면 일반으로 복귀.
-    if (!on && state.homeTrack === 'license') state.homeTrack = 'general';
-    if (!on && state.filter === 'pro') state.filter = 'all';
+    // v8.7.4.15 — 켤 때는 홈 보기를 건드리지 않는다(직렬 선택이 있으면 집중 피드 · 없으면 일반 공고+탭). 끌 때만 일반으로 복귀.
+    state.licenseGeneralView = false;
+    if (!on) { state.homeTrack = 'general'; if (state.filter === 'pro') state.filter = 'all'; }
     render();
   }
   function liveBannerText(shortMode) {
@@ -3023,7 +3034,7 @@
     var today = todayStr();
     var list = liveFilterJobs(liveTrackPool(track), {
       track: isLic ? 'license_fact' : 'general',
-      rule: isLic ? (st.rule || 'all') : 'default',
+      rule: isLic ? ((state.licenseCats || []).length ? 'all' : (st.rule || 'all')) : 'default',   // v8.7.4.15 — 직렬 선택 시 규칙 칩 무시(선택 직렬만)
       src: st.src, reg: st.reg, dday: st.dday, q: st.q, today: today,
       cats: isLic ? (state.licenseCats || []) : []
     });
@@ -3079,11 +3090,10 @@
     var filtered = liveScanFiltered(track);
     var total = filtered.length;
     var shown = filtered.slice(0, st.limit);
-    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all' || (isLic && (st.rule !== 'all' || cats.length > 0)));
+    var hasFilter = !!(st.q || st.src !== 'all' || st.reg !== 'all' || st.dday !== 'all' || (isLic && st.rule !== 'all'));
     var h = [];
     h.push('<div class="live-meta scan-meta"><span><b id="live' + idp + 'Shown">' + fmtNum(total) + '</b>건 · 마감 임박순'
       + (st.q ? ' · 검색어 “' + esc(st.q) + '”' : '')
-      + (isLic && cats.length ? ' · 직렬 ' + esc(cats.join('·')) : '')
       + (shown.length < total ? ' · ' + fmtNum(shown.length) + '건 표시' : '') + '</span>'
       + (!isLic ? '<span class="scan-snap">' + esc(LIVE_N.snapshot) + '</span>' : '')
       + (hasFilter ? '<button type="button" class="link-btn" data-action="live-reset" data-track="' + track + '">필터 초기화</button>' : '')
@@ -3115,7 +3125,8 @@
   }
   function renderLiveFilters(track) {
     var st = liveTrackState(track);
-    var pool = liveTrackPool(track);
+    // v8.7.4.15 — 면허직 필터 건수는 선택 직렬(licenseCats) 풀 기준(선택 없으면 전체 면허직 그대로)
+    var pool = track === 'license' ? licensePoolForCats(state.licenseCats) : liveTrackPool(track);
     var idp = track === 'license' ? 'L' : 'G';
     var srcCount = liveCountBy(pool, function (j) { return j.src; });
     var regCount = liveRegCounts(pool);
@@ -3637,25 +3648,41 @@
       return '<button type="button" class="live-rule-chip' + (st.rule === x[0] ? ' on' : '') + '" data-action="live-rule" data-val="' + x[0] + '" aria-pressed="' + (st.rule === x[0]) + '">' + x[1] + ' <span class="cnt">' + fmtNum(x[2]) + '</span></button>';
     }).join('') + '</div>';
   }
+  // v8.7.4.15 — 선택 직렬 집중 피드(홈 첫 화면) — 탭·회색 안내·배너·규칙 칩 없이 선택 직렬 공고만.
+  //   "첨부 공고문 미판독" 고지는 내 조건 ‘면허직 포함’ ? 팝오버로 이동(홈은 깔끔하게).
+  function licenseFocusLabel() {
+    var cats = state.licenseCats || [];
+    return cats.length ? (cats.join('·') + ' 공고') : '교사·면허직';
+  }
+  function renderLicenseFocusFeed() {
+    var cats = state.licenseCats || [];
+    var pool = licensePoolForCats(cats);
+    var h = [];
+    h.push('<section class="live-sec live-license live-focus" id="liveLicenseSec" aria-label="' + esc(licenseFocusLabel()) + ' 목록">');
+    h.push('<div class="live-head"><div class="live-hrow"><h2 class="live-h">' + esc(licenseFocusLabel()) + '</h2>'
+      + '<span class="live-count" id="liveLTotal">' + fmtNum(pool.length) + '건</span>'
+      + '<button type="button" class="link-btn lic-change-btn" data-action="focus-change-cats">직렬 변경</button></div></div>');
+    h.push(renderLiveFilters('license'));
+    h.push('<div id="liveLListWrap">' + liveListWrapHtml('license') + '</div>');
+    h.push('<button type="button" class="lic-general-btn" id="licenseFocusGeneralBtn" data-action="license-show-general">일반 채용공고도 보기 (' + fmtNum(LIVE_N.general) + '건) ›</button>');
+    h.push('</section>');
+    return h.join('');
+  }
   function renderLicenseFactTab(today) {
-    // 교사·면허직 팩트 전용 탭 — 임의 판정 0 · 깔끔한 팩트 카드만
+    // v8.7.4.15 — 직렬이 선택돼 있으면 집중 피드로(중복 헤더·칩·회색 안내 없이)
+    if ((state.licenseCats || []).length) return renderLicenseFocusFeed();
+    // 교사·면허직 팩트 전용 탭 — 임의 판정 0 · 깔끔한 팩트 카드만 (직렬 미선택 = 전체 둘러보기)
     var h = [];
     h.push('<section class="live-sec live-license" id="liveLicenseSec" aria-label="교사·면허직 팩트 모아보기">');
     h.push('<div class="live-head">');
     h.push('<div class="live-hrow"><h2 class="live-h">교사·면허직 <small>팩트 모아보기</small></h2><span class="live-count" id="liveLTotal">' + fmtNum(LIVE_N.license) + '건</span></div>');
     h.push('<div class="live-sub">교사 <b id="liveLTeacherN">' + fmtNum(LIVE_N.teacher) + '</b> · 전문면허직 <b id="liveLProN">' + fmtNum(LIVE_N.pro) + '</b> · 공공데이터포털 공식 OpenAPI 4종 · ' + esc(LIVE_N.snapshot) + '</div>');
     h.push('<div class="live-honest">임의 판정 없이 <b>공고 정보만</b> 보여 드려요 — 첨부 공고문은 아직 판독하지 않았어요. 자격 요건은 원문 공고에서 확인하세요.</div>');
-    // v8.7.2 — 내 조건에서 고른 면허직 직렬이 있으면 이 탭의 목록에 적용된 상태를 보여 주고, 여기서 해제할 수 있다
-    if ((state.licenseCats || []).length) {
-      h.push('<div class="lic-active" id="liveLCatActive">내 조건 직렬 선택: <b>' + esc(state.licenseCats.join(' · ')) + '</b>'
-        + ' <button type="button" class="link-btn" data-action="license-cat-clear">직렬 선택 해제</button></div>');
-    }
     h.push('</div>');
     h.push(renderLicenseRuleChips());
     h.push(renderLiveFilters('license'));
     h.push('<div id="liveLListWrap">' + liveListWrapHtml('license') + '</div>');
-    h.push('<div class="live-foot">교사·면허직 ' + fmtNum(LIVE_N.license) + '건 — 첨부 공고문 판독 전 목록 · 임의 판정 없음 · 외부 요청 없음'
-      + ((state.licenseCats || []).length ? ' · 내 조건 직렬 ' + esc(state.licenseCats.join('·')) + '만 표시' : '') + '</div>');
+    h.push('<div class="live-foot">교사·면허직 ' + fmtNum(LIVE_N.license) + '건 — 첨부 공고문 판독 전 목록 · 임의 판정 없음 · 외부 요청 없음</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -3674,9 +3701,20 @@
     var today = todayStr();
     var now = kstNow();
     var h = [];
+    // v8.7.4.15 — 면허직 포함 ON + 직렬 선택 = 집중 피드가 홈 첫 화면(탭·회색 안내·규칙 칩·708 숫자 없이 선택 직렬만)
+    var cats = state.showLicenseFact ? (state.licenseCats || []) : [];
+    var licenseFocus = cats.length > 0;
+    if (licenseFocus && !state.licenseGeneralView) {
+      el.innerHTML = renderLicenseFocusFeed();
+      return;
+    }
     // v8.7.4.12 — 홈 첫 줄 히어로 카피 + ★ 관심 기관 필터 칩(모든 홈 보기 공통 상단)
     h.push(homeHeroHtml());
     h.push(followChipRowHtml(now));
+    // v8.7.4.15 — 집중 피드에서 '일반 채용공고도 보기'로 넘어온 경우: 맨 위에 돌아가기 버튼(트랙 탭·708 숫자 없음)
+    if (licenseFocus && state.licenseGeneralView) {
+      h.push('<div class="focus-back-row"><button type="button" class="focus-back-btn" id="licenseFocusBack" data-action="license-back-focus">← ' + esc(cats.join('·')) + ' 공고로 돌아가기</button></div>');
+    }
     if (state.followedOnly) {
       // ★ 관심 기관 ON — 찜한 기관의 마감 전 공고 전부(판정 · 트랙 무관)
       h.push(renderFollowedOrgSection(today, now));
@@ -3685,7 +3723,7 @@
     }
     // v8.7.3 — 홈 기본 화면: 3줄 스캔 실시간 목록(검색바 · 내 조건 · 전체/원문 판독/마감 임박).
     //   원문 판정 43공고 · 내 조건 맞춤 판정 · 스펙업 추천은 계층화된 별도 보기(homeLegacy)로 보존.
-    if (state.showLicenseFact) {
+    if (state.showLicenseFact && !licenseFocus) {
       h.push(renderTrackTabs());
       if (state.homeTrack === 'license') {
         h.push(renderLicenseFactTab(today));
@@ -4843,7 +4881,7 @@
     var h = [];
     h.push('<div class="sec license-unified-sec" id="licenseFactSec"><div class="lic-row">');
     h.push('<b>면허직 포함</b>');
-    h.push(tipHtml('lic', '교사·간호·약사·사회복지 등 면허 필수 공고만 따로 봅니다. 켜면 아래에서 직렬을 고를 수 있어요. (일반 공고와 분리)'));
+    h.push(tipHtml('lic', '교사·간호·약사·사회복지 등 면허 필수 공고만 따로 봅니다.<br><br>첨부 공고문은 아직 판독하지 않아 공고 정보만 제공해요. 자격 요건은 원문에서 확인하세요.'));
     h.push('<button type="button" class="switch' + (on ? ' on' : '') + '" id="licenseFactToggle" data-action="toggle-license-fact" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="면허직 포함"></button>');
     h.push('</div>');
     if (on) {
@@ -4857,7 +4895,7 @@
       });
       h.push('</div>');
       h.push('<div class="fhint lic-cat-hint" id="licenseCatHint">' + (chosen.length
-        ? '고른 직렬: <b>' + esc(chosen.join(' · ')) + '</b> — 홈 면허직 탭에서 이 직렬 공고만 모아 보여요.'
+        ? '고른 직렬: <b>' + esc(chosen.join(' · ')) + '</b> — 홈을 열면 이 직렬 공고만 먼저 보여요.'
         : '직렬을 고르지 않으면 전체 면허직 ' + fmtNum(total) + '건을 보여요.') + '</div>');
       h.push('</div>');
     }
@@ -6301,18 +6339,41 @@
       }
       saveLicenseCats();
       state.liveL.limit = LIVE_PAGE_SIZE;
+      state.liveL.rule = 'all';          // v8.7.4.15 — 직렬 선택 시 규칙 칩 무시
+      state.licenseGeneralView = false;  // 직렬을 바꾸면 홈은 다시 집중 피드
       render();
     }
     else if (action === 'license-cat-clear') {
       state.licenseCats = [];
       saveLicenseCats();
       state.liveL.limit = LIVE_PAGE_SIZE;
+      state.liveL.rule = 'all';
+      state.licenseGeneralView = false;
+      state.homeTrack = 'general';
       render();
     }
     else if (action === 'home-track') {
       state.homeTrack = el.dataset.track === 'license' ? 'license' : 'general';
       render();
       var hm = $('main'); if (hm) hm.scrollTop = 0;
+    }
+    else if (action === 'license-show-general') {
+      // v8.7.4.15 — 집중 면허직 피드 하단 '일반 채용공고도 보기' → 일반 공고 보기(돌아가기 버튼 표시)
+      state.licenseGeneralView = true;
+      render();
+      var hmS = $('main'); if (hmS) hmS.scrollTop = 0;
+    }
+    else if (action === 'license-back-focus') {
+      // v8.7.4.15 — 일반 공고 보기에서 '← {직렬} 공고로 돌아가기' → 집중 피드
+      state.licenseGeneralView = false;
+      render();
+      var hmB = $('main'); if (hmB) hmB.scrollTop = 0;
+    }
+    else if (action === 'focus-change-cats') {
+      // v8.7.4.15 — 집중 피드 헤더 '직렬 변경' → 내 조건 면허직 직렬 칩으로
+      goTab('profile');
+      var lfs = $('licenseFactSec');
+      if (lfs && lfs.scrollIntoView) { try { lfs.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e4) { lfs.scrollIntoView(); } }
     }
     else if (action === 'live-dday') {
       var ltr = el.dataset.track === 'license' ? 'license' : 'general';
