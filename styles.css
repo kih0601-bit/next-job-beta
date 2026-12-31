@@ -1494,14 +1494,22 @@ details.acc > .acc-b{padding:0 13px 12px; border-top:1px solid var(--line-soft);
    ============================================================ */
 /* 스플래시 — 비행기 영상은 그대로, 문구만 빠르게(40ms 지연 + 200ms 페이드) · 어디를 탭해도 바로 시작 */
 .splash{cursor:pointer;}
+/* v8.7.4.13 — 영상에 박혀 있던 옛 태그라인(720×1280 기준 y 861~897 · 한 줄)만 통째로 덮는 #FBFBFB 마스크 밴드.
+   'Next Job' 워드마크(y 766~849)와 N 로고는 그대로 두고, 그 바로 아래(영상 y 852)에서 시작해
+   새 두 줄 문구가 들어가는 높이(영상 y 852~948)까지 #FBFBFB 로 덮는다.
+   위치·높이를 영상 표시 높이(Hv = min(영상박스폭×1.7778, 100%))에 비례시켜 어떤 뷰포트에서도 옛 글자 픽셀이 0px도 새지 않는다. */
 .splash-line{
-  position:absolute; left:50%; top:calc(50% + min(min(100vw, 480px) * 1.7778, 100vh) * 0.20);
-  transform:translate(-50%,-50%);
-  width:min(94vw, 452px); padding:5px 10px 6px; border-radius:10px; background:#FBFBFB;
+  --hv:min(min(100vw, 480px) * 1.7778, 100%);
+  position:absolute; left:50%; top:calc(50% + var(--hv) * 0.165625);
+  transform:translateX(-50%);
+  width:min(94vw, 452px); height:max(calc(var(--hv) * 0.075), 52px);
+  display:flex; align-items:center; justify-content:center;
+  padding:0 10px; border-radius:10px; background:#FBFBFB;
   font-size:16.5px; font-weight:800; line-height:1.3; letter-spacing:-0.03em; color:#191F28; text-align:center; word-break:keep-all;
   opacity:0; animation:splashTagIn 200ms cubic-bezier(0.22,1,0.36,1) 40ms forwards;
 }
-@keyframes splashTagIn{ from{opacity:0; transform:translate(-50%,-44%);} to{opacity:1; transform:translate(-50%,-50%);} }
+.splash-line span{display:block;}
+@keyframes splashTagIn{ from{opacity:0; transform:translate(-50%, 5px);} to{opacity:1; transform:translate(-50%, 0);} }
 
 /* 홈 첫 줄 히어로 카피 */
 .home-hero{padding:10px 16px 0;}
@@ -1562,3 +1570,19 @@ details.acc > .acc-b{padding:0 13px 12px; border-top:1px solid var(--line-soft);
 .psheet .d-orgwrap{flex:1; min-width:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
 .psheet .d-orgwrap .d-org{min-width:0; overflow:hidden; text-overflow:ellipsis;}
 .psheet .d-orgwrap .orgfav{height:24px; font-size:10.5px;}
+
+/* ============================================================
+   v8.7.4.13 — 스플래시 마스크 밴드 · 내 조건 다이어트
+   (? 팝오버 헤더 · 예시로 체험 제거 · 면허직 포함 맨 아래 · 허용 고용형태 6칩 · 홈 건수 라벨 정리)
+   ============================================================ */
+/* ? 팝오버가 들어간 섹션 헤더(관심 기관 · 자격증 · 스펙업 추천) */
+.sec h2.sec-h{align-items:center; gap:6px;}
+.sec h2 .sec-count{margin-left:auto; font-size:11.5px; font-weight:700; color:var(--muted); letter-spacing:0; font-variant-numeric:tabular-nums;}
+/* 허용 고용형태 6칩 — 균등 3×2 배열 */
+.emp-chips-6 .chip{flex:1 1 calc((100% - 12px) / 3); min-width:0; justify-content:center; padding:0 6px;}
+/* ? 팝오버 가로 위치 보정 — ? 버튼이 카드 왼쪽에 있어도 말풍선이 뷰포트 밖으로 잘리지 않도록 왼쪽 기준으로 살짝 붙임 */
+.tip-bubble{left:50%; transform:translateX(-32%); width:min(270px, calc(100vw - 36px));}
+.tip-bubble::before{left:81px;}
+/* 면허직 포함은 내 조건 맨 아래라 ? 말풍선을 위쪽으로 열어 하단 잘림 방지 */
+.license-unified-sec .tip-bubble{top:auto; bottom:calc(100% + 9px);}
+.license-unified-sec .tip-bubble::before{top:auto; bottom:-5px;}

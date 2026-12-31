@@ -122,7 +122,9 @@
     var rs = profileRegions(p);
     return rs.length ? rs.join('·') : '지역 미입력';
   }
-  var EMP_FAMILIES = ['정규직', '무기계약직', '공무직', '기간제', '계약직', '인턴', '전공의'];
+  // v8.7.4.13 — 허용 고용형태 칩 6종(정규직~인턴). '전공의'는 의료 수련직(alio 병원 데이터)이라 일반 고용형태 칩에서 제외.
+  //   저장된 예전 프로필에 '전공의'가 남아 있으면 loadProfile 정리 단계에서 이 목록 기준으로 걸러진다(크래시 없음).
+  var EMP_FAMILIES = ['정규직', '무기계약직', '공무직', '기간제', '계약직', '인턴'];
   var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   // 온보딩(v8.1) — 초간단 1장에서 고른 값으로 내 조건 탭과 같은 profile을 만든다.
   // - 희망 지역: 17개 시·도 중 하나 또는 '상관없음 · 전국'(= region_flexible, 내 조건 탭의 '지역 무관(전국 지원)').
@@ -861,7 +863,8 @@
       if (/비상임|임원|위원|자문/.test(p)) continue;
       if (/무기\s*계약|무기직/.test(p)) { add('무기계약직'); continue; }
       if (/공무직/.test(p)) { add('공무직'); continue; }
-      if (/전공의|레지던트/.test(p)) { add('전공의'); continue; }
+      // v8.7.4.13 — '전공의'는 칩이 없어졌으니 별도 버킷을 만들지 않는다(어느 버킷에도 안 들어가면 판정은 '확인 필요' — 거부 금지). 면허직 포함 ON일 때 병원 수련직이 와도 크래시/오분류 없음.
+      if (/전공의|레지던트/.test(p)) continue;
       if (/비정규/.test(p)) { add('기간제'); add('계약직'); }
       if (/(?:^|[^비])정규\s*직/.test(p)) add('정규직');
       if (/기간제|육아\s*휴직\s*대체|대체\s*근로|대체\s*인력/.test(p)) add('기간제');
@@ -1513,7 +1516,7 @@
     // v8.7.4: 품질 컷(5/9) 미만 부분 추출 공고는 확인된 요건이 적으므로 '지원 가능'으로 단정하지 않고 확인 필요로 낮춘다(추정 금지).
     if (status === PV_AVAIL && typeof req.ok === 'number' && req.ok < QUALITY_CUT_MIN) {
       status = PV_CHECK;
-      cores = ['확인된 항목 ' + req.ok + '/9뿐 — 원문에서 더 확인 필요'];
+      cores = ['확인된 항목이 적어요 — 원문에서 더 확인 필요'];
       okN = 0;
     }
     return { status: status, label: PV_LABEL[status], reason: cores.join(' · '), core: cores.join(' · '), checks: checks, minis: minis, okN: okN, failN: failN, needN: needN };
@@ -2717,9 +2720,13 @@
   }
   function specupHintText() { return '내 조건을 설정하면 따면 유리한 자격증을 찾아드려요'; }
   // v8.7.4.8 — 내 조건 탭 스펙업 섹션: 홈 기본(실시간 보기)이면 실시간 판독 공고 기준, 레거시 43공고 보기(?view=judged · homeLegacy)면 기존 스냅샷 기준.
+  // v8.7.4.13 — 스펙업 추천 헤더: 인라인 설명 제거 + ? 팝오버(관심 기관·자격증 카드와 같은 패턴) · 하단 내부 용어(품질 컷·스냅샷) 블록 제거
+  function specupTipHtml() {
+    return tipHtml('specup', '자격증 1개를 더 따면 지원 가능해지는<br>공고를 찾아 드려요.<br><br>마감 전 공고 기준이며 전문면허직은 제외돼요.');
+  }
   function specupLiveSectionHtml(today) {
     var h = [];
-    h.push('<div class="sec specup-sec" id="specupSec" data-mode="live"><h2>스펙업 추천 <small>자격증 1개 추가 → 홈 목록에 새로 뜨는 공고</small></h2><div class="sec-body">');
+    h.push('<div class="sec specup-sec" id="specupSec" data-mode="live"><h2 class="sec-h">스펙업 추천' + specupTipHtml() + '</h2><div class="sec-body">');
     if (!state.profileSet) {
       h.push('<div class="specup-empty">' + esc(specupHintText()) + '.</div>');
       h.push('</div></div>');
@@ -2727,22 +2734,19 @@
     }
     var res = specupLiveResult();
     if (!res.items.length) {
-      h.push('<div class="specup-empty" id="specupEmpty">현재 마감 전 판독 공고(' + esc(res.pool) + '건)에서는 자격증 1개 추가로 새로 열리는 공고가 없어요.</div>');
+      h.push('<div class="specup-empty" id="specupEmpty">지금은 자격증 1개로 새로 열리는 공고가 없어요.</div>');
     } else {
       h.push('<div class="specup-list">');
       res.items.slice(0, SPECUP_LIMIT).forEach(function (it) { h.push(specupLiveRowHtml(it, today)); });
       h.push('</div>');
     }
-    h.push('<div class="specup-foot">실시간 판독 ' + esc(res.pool) + '공고(마감 전 · 품질 컷 5/9↑) 기준 즉석 계산 · 홈 기본 목록과 같은 판정 규칙 · 전문면허 자격증·전문면허직은 스펙업 추천에서 제외'
-      + (res.total > SPECUP_LIMIT ? ' · 상위 ' + SPECUP_LIMIT + '개 표시(총 ' + res.total + '개)' : '') + '</div>');
-    h.push('<div class="specup-foot legacy-note" id="specupLegacyNote">43공고 스냅샷 기준 추천은 홈 아래 ‘원문 판정 43공고 · 스펙업 추천 보기’에서 따로 볼 수 있어요.</div>');
     h.push('</div></div>');
     return h.join('');
   }
   function specupSectionHtml(today) {
     if (!state.homeLegacy) return specupLiveSectionHtml(today);
     var h = [];
-    h.push('<div class="sec specup-sec" id="specupSec"><h2>스펙업 추천 <small>자격증 1개 추가 → 새로 지원 가능해지는 단위</small></h2><div class="sec-body">');
+    h.push('<div class="sec specup-sec" id="specupSec"><h2 class="sec-h">스펙업 추천' + specupTipHtml() + '</h2><div class="sec-body">');
     if (!state.profileSet) {
       h.push('<div class="specup-empty">' + esc(specupHintText()) + '.</div>');
       h.push('</div></div>');
@@ -2750,15 +2754,12 @@
     }
     var res = specupResult();
     if (!res.items.length) {
-      h.push('<div class="specup-empty" id="specupEmpty">현재 스냅샷(' + esc(META.counts.postings) + '공고)에서는 자격증 1개 추가로 새로 열리는 단위가 없어요.</div>');
+      h.push('<div class="specup-empty" id="specupEmpty">지금은 자격증 1개로 새로 열리는 공고가 없어요.</div>');
     } else {
       h.push('<div class="specup-list">');
       res.items.slice(0, SPECUP_LIMIT).forEach(function (it) { h.push(specupRowHtml(it, today)); });
       h.push('</div>');
     }
-    var shownTotal = countsForShown().judged;
-    h.push('<div class="specup-foot">2026-12-25 스냅샷 ' + esc(META.counts.postings) + '공고 · 현재 판정 대상 ' + shownTotal + '단위 기준 즉석 계산 · 전문면허 자격증·전문면허직 ' + esc(META.counts.pro_license_units) + '·면허 확인 필요 ' + esc(META.counts.check_required_units) + '단위는 스펙업 추천에서 제외'
-      + (res.total > SPECUP_LIMIT ? ' · 상위 ' + SPECUP_LIMIT + '개 표시(총 ' + res.total + '개)' : '') + '</div>');
     h.push('</div></div>');
     return h.join('');
   }
@@ -3231,7 +3232,7 @@
   function homeHeroHtml() {
     // v8.7.4.12 — 홈 첫 줄 히어로 카피(3초 안에 제품 정체성) · v8.7.4.11 대조 문구는 서브라인으로 유지
     return '<div class="home-hero" id="homeHero">'
-      + '<h1 class="hh-title">PDF 열 필요 없이,<br>내 조건만으로 딱 맞는 공고만.</h1>'
+      + '<h1 class="hh-title">조건 입력 한 번으로,<br>지원 가능한 공고만</h1>'
       + '<div class="hh-sub"><span class="intro-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="m10 14 2 2 4-4"/></svg></span>'
       + '<span class="hh-subtx">첨부공고문과 <b>내 조건 바로 대조해드려요</b></span></div>'
       + '</div>';
@@ -3364,13 +3365,13 @@
     var d = LIVE_PARSED_DIGEST[j.id] || [];
     var ok = d[PV_DI.OK] | 0;
     var dd = liveDday(j, today);
-    var core = '확인된 항목 ' + ok + '/9 — 원문에서 직접 확인';
+    var core = '확인된 항목이 적어요 — 원문에서 직접 확인';
     var tile = d[PV_DI.TILE] || '일반';
     var h = [];
     h.push('<article class="lcard v874 partial" role="button" tabindex="0" data-action="open-live" data-lid="' + esc(j.id) + '" data-track="general" aria-label="' + esc((j.org || '') + ' ' + (j.title || '') + ' 상세 보기') + '">');
     h.push('<div class="tile ' + (TILE_TONE[tile] || 't-admin') + '">' + esc(tile) + '</div>');
     h.push('<div class="cbody">');
-    h.push('<div class="crow1"><span class="vd pm">부분 추출 ' + ok + '/9</span>' + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
+    h.push('<div class="crow1"><span class="vd pm">부분 추출</span>' + homeDdayLine(j, d, today) + homeStarHtml(j) + '</div>');
     h.push('<div class="orgrow"><span class="org">' + esc(j.org || '기관 미상') + '</span>' + orgFavBtnHtml(j.org) + '</div>');
     h.push('<div class="title">' + esc(j.title || '(제목 없음)') + '</div>');
     h.push('<div class="core">' + esc(core) + '</div>');
@@ -3395,9 +3396,10 @@
     var h = [];
     var cntTxt;
     if (state.homePartial) {
-      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건 · 부분 추출(4/9↓) · 기본 목록 제외';
+      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건 · 부분 추출 · 기본 목록 제외';
     } else {
-      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건 · 품질 컷(5/9↑)';
+      // v8.7.4.13 — 내부 판독 품질 기준(품질 컷 5/9↑) 문구 제거: 건수만 간단하게
+      cntTxt = '<b id="liveGShown">' + fmtNum(total) + '</b>건';
       if (st.q) cntTxt += ' · 검색어 “' + esc(st.q) + '”';
       if (shown.length < total) cntTxt += ' · ' + fmtNum(shown.length) + '건 표시';
     }
@@ -3441,7 +3443,7 @@
     if (state.homePartial) {
       h.push('<section class="live-sec scan-sec v874" id="liveGeneralSec" aria-label="부분 추출 공고">');
       h.push('<div class="partial-head"><button type="button" class="link-btn" data-action="home-partial-back">‹ 홈으로</button><b>부분 추출 ' + homeFilteredJobs(false, now).length + '건</b></div>');
-      h.push('<p class="partial-note">첨부 공고문에서 확인된 항목이 4/9 이하인 공고예요. 기본 목록에는 넣지 않고 여기서만 보여 드려요 — 요건은 원문에서 직접 확인해 주세요.</p>');
+      h.push('<p class="partial-note">첨부 공고문에서 확인된 항목이 적은 공고예요. 기본 목록에는 넣지 않고 여기서만 보여 드려요 — 요건은 원문에서 직접 확인해 주세요.</p>');
       h.push('<div id="liveGListWrap">' + homeListWrapHtml(now) + '</div>');
       h.push('</section>');
       return h.join('');
@@ -3474,7 +3476,7 @@
       legLabel = '내 조건 맞춤 판정(지원 가능 ' + cc.avail + ') · 원문 판정 43공고 · 스펙업 추천 보기';
     }
     h.push('<button type="button" class="scan-legacy-btn" data-action="home-legacy">' + esc(legLabel) + ' ›</button>');
-    h.push('<div class="foot-note">수집 ' + esc(LIVE_N.snapshot) + ' · 품질 컷(9개 요건 중 5개 이상 확인) ' + fmtNum(homeQualityPool().length) + '건 · 저장은 이 브라우저에만</div>');
+    h.push('<div class="foot-note">수집 ' + esc(LIVE_N.snapshot) + ' · 판독 ' + fmtNum(homeQualityPool().length) + '건 · 저장은 이 브라우저에만</div>');
     h.push('</section>');
     return h.join('');
   }
@@ -3819,7 +3821,7 @@
         var hiddenPro = 0;
         for (var hi = 0; hi < p.units.length; hi++) if (isProUnit(p.units[hi]) && !state.openExcludedLocal[p.id]) hiddenPro++;
         h.push('<div class="hidden-note"><span>이 공고의 모집단위 ' + pc.total + '건은 모두 전문면허직·면허 확인 필요로 기본 목록에서 숨겨져 있습니다.'
-          + (hiddenPro ? ' 내 조건 맨 위의 ‘면허직 포함’을 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
+          + (hiddenPro ? ' 내 조건 맨 아래의 ‘면허직 포함’을 켜면 전문면허직을 함께 볼 수 있어요.' : ' 공고 카드의 ‘제외 단위 보기’로 열어 볼 수 있어요.') + '</span>'
           + '<button type="button" data-action="toggle-excluded" data-pid="' + esc(p.id) + '">제외 단위 보기</button></div>');
       }
 
@@ -4051,7 +4053,7 @@
     if (isProUnit(u)) {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '‘' + esc(PRO_DASH) + '’ 표시는 ' + esc(PRO_DASH_ARIA) + '라는 뜻이에요. 전문의 과목·임상경력 등 세부 요건이 많아 지원 가능 여부를 임의 판정하지 않고 원문 확인을 안내합니다. '
-        + '기본 목록에서는 숨겨지며, 내 조건 맨 위의 “면허직 포함” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
+        + '기본 목록에서는 숨겨지며, 내 조건 맨 아래의 “면허직 포함” 토글을 켜면 함께 볼 수 있습니다.</div></div></div>');
     } else if (u.license_flag === 'CHECK_REQUIRED') {
       h.push('<div class="sec"><h2>면허 필터 안내</h2><div class="sec-body"><div class="wc-note">이 단위는 ' + esc(licFilterText(u)) + '. '
         + '기본 목록에서는 숨겨지며, 홈 공고 카드의 “제외 단위 보기”로 열어 볼 수 있습니다.</div></div></div>');
@@ -4677,7 +4679,8 @@
   //   v8.7.4.4 — 제목 옆 괄호 숫자 '(611)' 제거(직렬 칩·? 도움말·토글 동작은 그대로)
   function tipHtml(key, text, small) {
     var open = state.tipOpen === key;
-    return '<span class="tip-wrap' + (open ? ' open' : '') + '"><button type="button" class="q-mark" data-action="tip-toggle" data-tip="' + key + '" aria-label="' + (key === 'lic' ? '면허직 포함 설명' : '예시로 체험 설명') + '" aria-expanded="' + (open ? 'true' : 'false') + '">?</button>'
+    var tipLab = { lic: '면허직 포함 설명', org: '관심 기관 설명', cert: '자격증 설명', specup: '스펙업 추천 설명' }[key] || '설명';
+    return '<span class="tip-wrap' + (open ? ' open' : '') + '"><button type="button" class="q-mark" data-action="tip-toggle" data-tip="' + key + '" aria-label="' + tipLab + '" aria-expanded="' + (open ? 'true' : 'false') + '">?</button>'
       + '<span class="tip-bubble" role="tooltip" id="tip-' + key + '">' + text + (small ? '<small>' + small + '</small>' : '') + '</span></span>';
   }
   function renderLicenseUnifiedSection() {
@@ -4710,19 +4713,19 @@
     return h.join('');
   }
   // v8.7.4.12 — 내 조건 안 ‘관심 기관’ 섹션 (검색·추가/삭제 칩)
+  // v8.7.4.13 — 카드 다이어트: 헤더(관심 기관 + 선택 + ? 팝오버 + 우측 N곳) · 안내문/하단 캐프션 제거 · 빈 상태 1줄
   function renderFollowedOrgSectionHtml() {
     var followed = state.followedOrgs || [];
-    var cat = orgCatalog(LIVE_JOBS, { now: kstNow(), digest: LIVE_PARSED_DIGEST });
     var h = [];
-    h.push('<div class="sec follow-org-sec" id="followedOrgSec"><h2>관심 기관 ' + rqChip('선택') + ' <small>기관 찜 · 검색해서 추가</small></h2><div class="sec-body">');
-    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">내 조건과 달라도 찜한 기관 공고는 홈의 \'★ 관심 기관\' 필터에서 빠짐없이 보여요.</div>');
+    h.push('<div class="sec follow-org-sec" id="followedOrgSec"><h2 class="sec-h">관심 기관 ' + rqChip('선택')
+      + tipHtml('org', '조건과 달라도 홈의 \'★ 관심 기관\'에서<br>따로 모아 볼 수 있어요.<br><br>여러 곳을 동시에 찜할 수 있어요.')
+      + '<span class="sec-count" id="followedOrgCount">' + fmtNum(followed.length) + '곳</span></h2><div class="sec-body">');
     h.push('<div class="cert-search-wrap org-search-wrap"><input class="text-input" id="orgSearch" type="search" autocomplete="off" placeholder="기관 이름 검색 (예: 한국도로공사)" value="' + esc(state.orgQuery || '') + '" aria-label="관심 기관 검색"></div>');
     h.push('<div class="cert-results org-results" id="orgResults" hidden></div>');
     h.push('<div class="held-list org-held-list" id="followedOrgChips">');
     followed.forEach(function (name) { h.push(orgFavChipHtml(name)); });
     h.push('</div>');
-    if (!followed.length) h.push('<div class="held-empty" id="followedOrgEmpty">아직 찜한 기관이 없어요. 위에서 기관을 검색해 추가해 보세요.</div>');
-    h.push('<div class="cert-hint">활성 공고가 있는 기관 <b>' + fmtNum(cat.length) + '곳</b>에서 검색해요 · 여러 곳 찜할 수 있어요 · 찜한 기관 <b>' + fmtNum(followed.length) + '곳</b></div>');
+    if (!followed.length) h.push('<div class="held-empty" id="followedOrgEmpty">아직 찜한 기관이 없어요.</div>');
     h.push('</div></div>');
     return h.join('');
   }
@@ -4764,29 +4767,14 @@
     var p = state.profile;
     var h = [];
     h.push('<div class="page-head"><h1>내 조건</h1><p>바꾸면 홈의 공고 판정이 바로 바뀌어요.</p></div>');
-    // v8.7.2 — 흩어졌던 ‘전문면허직 포함’·‘교사·면허직 포함’ 토글을 ‘면허직 포함’ 하나로 묶어 내 조건 맨 위에 둔다.
-    h.push(renderLicenseUnifiedSection());
+    // v8.7.4.13 — '면허직 포함' 토글은 다른 조건 섹션 뒤(내 조건 맨 아래)로 이동 · '예시로 체험' 카드는 제거
     if (!state.profileSet) {
       // v8.7.4 — 빈 상태로 시작: 예시 값 자동 채움 금지(내 정보 오인 방지)
       h.push('<div class="empty-banner" id="condEmptyBanner"><span class="empty-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></span>'
-        + '<div><div class="et">아직 내 조건이 비어 있어요</div><div class="es">직접 입력하거나, <b>예시로 체험</b>을 눌러 보세요 · 입력한 값만 저장돼요</div></div></div>');
+        + '<div><div class="et">아직 내 조건이 비어 있어요</div><div class="es">아래 항목을 직접 입력해 보세요 · 입력한 값만 저장돼요</div></div></div>');
     } else if (isExamplePresetId(p.presetId)) {
       h.push('<div class="ex-banner" id="condExampleBanner">예시 조건 <b>' + esc(p.presetId) + '</b>으로 채워져 있어요 — 내 정보가 아니에요</div>');
     }
-
-    // 예시로 체험 (P1~P5 · 특수교사(예시)) — v8.7.4: 누르면 예시 값으로 채워짐 · 내 정보 아님
-    h.push('<div class="sec preset-sec"><div class="preset-head"><h2>예시로 체험</h2>'
-      + tipHtml('preset', '샘플 프로필로 미리 둘러보기', '특수교사(예시)는 교육청·학교 공고도 매칭돼요.')
-      + '<span class="preset-small">내 정보 아님</span></div><div class="sec-body">');
-    h.push('<div class="preset-row">');
-    PRESETS.forEach(function (pr) {
-      var active = state.profileSet && p.presetId === pr.id;
-      var lbl = pr.age + '세 ' + (pr.gender === '남성' ? '남' : '여') + ' · ' + pr.education + ' · ' + (pr.region_flexible ? '지역무관' : pr.region);
-      if (pr.id === SPECIAL_PRESET_ID) lbl += ' · ' + (pr.licenses || []).join(', ');
-      h.push('<button type="button" class="preset' + (active ? ' active' : '') + (pr.id === SPECIAL_PRESET_ID ? ' preset-special' : '') + '" data-action="preset" data-preset="' + esc(pr.id) + '"><b>' + esc(presetTitle(pr)) + '</b><span>' + esc(lbl) + '</span></button>');
-    });
-    h.push('</div>');
-    h.push('</div></div>');
 
     // 기본 — v8.7.4.11: 비워 둘 수 있는 항목은 '선택'으로 통일(필수 ↔ '안 써도 된다' 모순 제거) · 안내 다이어트
     h.push('<div class="sec"><h2>기본</h2><div class="sec-body">');
@@ -4823,17 +4811,18 @@
     h.push(renderFollowedOrgSectionHtml());
 
     // 고용형태
-    h.push('<div class="sec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips">');
+    h.push('<div class="sec"><h2>허용 고용형태 ' + rqChip('필수') + ' <small>복수 선택</small></h2><div class="sec-body"><div class="emp-chips emp-chips-6">');
     EMP_FAMILIES.forEach(function (f) {
       var on = (p.employment_allowed || []).indexOf(f) !== -1;
       h.push('<button type="button" class="chip' + (on ? ' active' : '') + '" data-action="toggle-emp" data-val="' + f + '">' + f + '</button>');
     });
     h.push('</div><div class="fhint">1개 이상 고르세요 · 모두 해제하면 지원 불가로 판정돼요</div></div></div>');
 
-    // 자격증
-    h.push('<div class="sec"><h2>자격증 ' + rqChip('선택') + ' <small>국가기술자격·민간자격 검색</small></h2><div class="sec-body">');
-    h.push('<div class="fhint" style="margin-top:0; margin-bottom:6px">비워두면 보유 없음으로 보고, 필수 자격증이 있는 공고는 조건 미달로 판정</div>');
-    h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 식물보호기사, 컴퓨터활용능력, 전기기능사)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
+    // 자격증 — v8.7.4.13: 헤더 ? 팝오버 + 검색 입력만(안내문·하단 4줄 문단 제거 · 선택 칩은 유지)
+    h.push('<div class="sec"><h2 class="sec-h">자격증 ' + rqChip('선택')
+      + tipHtml('cert', '비워 두면 자격증 없음으로 판정해요.<br><br>목록에 없는 자격증은 검색어 그대로 직접 추가할 수 있어요.<br><br>전문면허(의사·약사·간호사 등)는 맨 아래 \'면허직 포함\'에서 따로 봐요.')
+      + '</h2><div class="sec-body">');
+    h.push('<div class="cert-search-wrap"><input class="text-input" id="certSearch" type="search" autocomplete="off" placeholder="자격증 이름 검색 (예: 컴활, 전산회계)" value="' + esc(state.certQuery) + '" aria-label="자격증 검색"></div>');
     h.push('<div class="cert-results" id="certResults" hidden></div>');
     h.push('<div class="cert-custom" id="certCustom" hidden></div>');
     h.push('<div class="held-list" id="heldList">');
@@ -4844,8 +4833,6 @@
     }
     h.push('</div>');
     if (!(p.licenses || []).length) h.push('<div class="held-empty" id="heldEmpty">보유 자격증이 없습니다.</div>');
-    var cc = certCatalogCounts();
-    h.push('<div class="cert-hint">자격증 사전 ' + CERTS.length + '종(국가기술자격·민간·공공기관 자격) 중에서 골라요 · 목록에 없으면 검색어 그대로 <b>직접 추가</b> · <b>특수교사 자격증</b>을 고르면 교육청·학교 공고도 함께 매칭돼요 · 전문면허(의사·약사·간호사 등)는 맨 위 <b>면허직 포함</b>에서 따로 봐요.</div>');
     h.push('</div></div>');
 
     // 스펙업 추천 (v7)
@@ -4859,16 +4846,14 @@
       + '<div class="seg" style="width:132px"><button type="button" class="' + (p.veteran !== '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="없음">아님</button><button type="button" class="' + (p.veteran === '취업지원대상자' ? 'on' : '') + '" data-action="set-veteran" data-val="취업지원대상자">대상자</button></div></div></div>');
     h.push('</div></div>');
 
-    // v8.7.2 — 아래 두 섹션(전문면허직 공고 보기 · 교사·면허직 공고 보기)은 내 조건 맨 위 ‘면허직 포함’ 하나로 통합했다.
+    // v8.7.4.13 — '면허직 포함' 통합 토글을 다른 조건 섹션 뒤(내 조건 맨 아래)로 이동
+    h.push(renderLicenseUnifiedSection());
+
     h.push('<div class="profile-foot"><button type="button" class="ghost-btn" data-action="profile-reset">조건 비우기</button><button type="button" class="ghost-btn go" data-action="goto-home">피드 보기 →</button></div>');
     h.push('<div class="foot-note">내 조건은 이 브라우저에만 저장돼요. 서버로 보내지 않아요.</div>');
     el.innerHTML = h.join('');
     renderCertResults();
     renderOrgResults();
-    var activePreset = el.querySelector('.preset.active');
-    if (activePreset && activePreset.parentNode) {
-      try { activePreset.parentNode.scrollLeft = Math.max(0, activePreset.offsetLeft - 16); } catch (e) { /* noop */ }
-    }
   }
 
   function certCatalogCounts() {
@@ -5365,7 +5350,7 @@
       h.push('</div>');
     }
     // ④ 공고 요약 4칸
-    h.push('<div class="sect-h"><span class="h">공고 요약</span><span class="s">확인 ' + req.ok + '/9</span></div>');
+    h.push('<div class="sect-h"><span class="h">공고 요약</span><span class="s">확인 항목 ' + req.ok + '개</span></div>');
     h.push('<div class="dsum">'
       + '<div class="cell"><span class="fk">채용</span><span class="fv">' + esc(dg[PV_DI.COUNT] || '—') + '</span></div>'
       + '<div class="cell"><span class="fk">급여</span><span class="fv">' + esc(dg[PV_DI.PAYCARD] || '—') + '</span></div>'
@@ -5540,7 +5525,7 @@
     h.push('<div class="hrow"><span class="hic i1">' + icCal + '</span><div><div class="hnum">01</div><div class="htx">공식 4곳에서 자동 수집</div></div></div>');
     h.push('<div class="hrow"><span class="hic i2">' + icDoc + '</span><div><div class="hnum">02</div><div class="htx">첨부공고문과 내 조건 바로 대조</div></div></div>');
     h.push('<div class="hrow"><span class="hic i3">' + icLink + '</span><div><div class="hnum">03</div><div class="htx">미확인·최종 요건은 원문 링크로 확인</div></div></div>');
-    h.push('<div class="hfoot"><span>수집 ' + esc(LIVE_N.snapshot) + ' · ' + fmtNum(LIVE_N.parsed) + '건 판독</span><span>품질 컷 통과 ' + fmtNum(q) + '건</span></div>');
+    h.push('<div class="hfoot"><span>수집 ' + esc(LIVE_N.snapshot) + ' · ' + fmtNum(LIVE_N.parsed) + '건 판독</span><span>확인된 공고 ' + fmtNum(q) + '건</span></div>');
     h.push('<button type="button" class="act-btn primary help-ok" data-action="sheet-close">확인</button>');
     h.push('</div>');
     openSheet(h.join(''));
