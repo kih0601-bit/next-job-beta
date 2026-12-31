@@ -143,6 +143,7 @@
       presetId: 'custom',
       age: null,                                          // 나이는 묻지 않음 → 연령·정년 제한 미확인(내 조건에서 입력)
       gender: null,                                       // v8.7.4.15 — 성별은 묻지 않음 → 미선택 중립(남성/여성 임의 기본값 금지)
+      military_service: '',                                  // v8.7.4.24 — 병역 복무기간은 내 조건에서(남성 선택 시 노출)
       education: EDUS.indexOf(sel.education) !== -1 ? sel.education : (base.education || '대졸'),
       region: REGION_OPTIONS.indexOf(region) !== -1 ? region : '서울',
       regions: regs,
@@ -1462,7 +1463,12 @@
     if (key === '필수 자격증') return (profile.licenses || []).join(', ') || '보유 없음';
     if (key === '지역') return profileRegionLabel(profile);
     if (key === '성별') return profile.gender || '미입력';
-    if (key === '연령') return profile.age == null ? '미입력' : (profile.age + '세');
+    if (key === '연령') {
+      // v8.7.4.24 — 남성 프로필에 병역 복무기간을 입력했으면 내 조건 값에 함께 표시한다
+      var ageTx = profile.age == null ? '미입력' : (profile.age + '세');
+      var msTx = pvMilitaryServiceOf(profile);
+      return msTx ? (ageTx + ' · 병역 ' + pvMilitaryLabel(msTx)) : ageTx;
+    }
     return '';
   }
 
@@ -1638,6 +1644,28 @@
   //   · 프로필에 병역/복무기간 입력이 없으므로 35~37세는 '확인 필요'(복무기간 확인), 38세 이상은 '연령 초과'로 판정한다.
   //   · 원문이 연장 예외를 명시적으로 배제하거나 34세가 아닌 상한(35세/36세 등)을 확정한 경우에는 적용하지 않는다.
   var PV_VETERAN_YOUTH_WHY = '청년 기준 만 34세 이하(제대군인 병역 연장 시 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세, 최대 37세) — 복무기간 확인 필요';
+  // v8.7.4.24 — 병역 복무기간(military_service) 프로필 필드: 청년(만 34세 이하) 제대군인 병역 연장(+)에 내 복무기간을 반영한다.
+  //   · ''(미입력) → 35~37세 '확인 필요'(복무기간 확인) · 'none'(해당 없음) → 연장 없음(만 34세)
+  //   · 'under1' +1세(만 35세) · '1to2' +2세(만 36세) · '2plus' +3세(만 37세)
+  //   · 성별이 '남성'일 때만 적용한다(여성·미선택이면 값이 있어도 무시 — 숨김 시 판정 영향 0).
+  var PV_MILITARY_OPTS = [['', '미입력'], ['none', '해당 없음'], ['under1', '1년 미만'], ['1to2', '1~2년 미만'], ['2plus', '2년 이상']];
+  var PV_MILITARY_EXT = { none: 0, under1: 1, '1to2': 2, '2plus': 3 };
+  function pvMilitaryLabel(v) {
+    for (var i = 0; i < PV_MILITARY_OPTS.length; i++) if (PV_MILITARY_OPTS[i][0] === v) return PV_MILITARY_OPTS[i][1];
+    return '미입력';
+  }
+  function pvMilitaryServiceOf(profile) {
+    // 성별 '남성'만 적용(여성·미선택은 값이 남아 있어도 무시)
+    if (!profile || profile.gender !== '남성') return '';
+    var v = String(profile.military_service || '');
+    return Object.prototype.hasOwnProperty.call(PV_MILITARY_EXT, v) ? v : '';
+  }
+  function pvMilitaryExt(profile) {
+    // null = 미입력(확인 필요) · 0 = 해당 없음(연장 0) · 1~3 = +1~3세
+    var v = pvMilitaryServiceOf(profile);
+    return v === '' ? null : PV_MILITARY_EXT[v];
+  }
+  function pvMilitaryCap(ext) { return 34 + ext; }
   function pvVeteranExtExcluded(t) {
     var s = String(t || '');
     if (!s) return false;
@@ -1677,9 +1705,17 @@
       return null;
     }
     // v8.7.4.23 — 청년 만 34세 상한(veteranYouth 맥락)만 제대군인 병역 연장 예외(최대 37세)를 적용한다.
+    // v8.7.4.24 — 남성 프로필의 병역 복무기간(military_service)으로 연장 상한을 확정한다.
     if (veteranYouth && hi === 34) {
       if (age <= 34) return { r: 'ok', label: '연령 요건 ' + label + ' 충족' };
-      if (age <= 37) return { r: 'need', why: '청년 기준 ' + label + '(제대군인 병역 연장 시 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세, 최대 37세) — 복무기간 확인 필요' };
+      if (age <= 37) {
+        var vExt = pvMilitaryExt(profile);
+        if (vExt == null) return { r: 'need', why: '청년 기준 ' + label + '(제대군인 병역 연장 시 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세, 최대 37세) — 복무기간 확인 필요' };
+        if (vExt === 0) return { r: 'fail', label: '연령 초과 — ' + label + ' / 병역 연장 해당 없음 / 내 나이 ' + age + '세' };
+        var vCap = pvMilitaryCap(vExt);
+        if (age <= vCap) return { r: 'ok', label: '연령 요건 ' + label + ' 충족(제대군인 병역 연장 +' + vExt + '세 · 만 ' + vCap + '세 이하)' };
+        return { r: 'fail', label: '연령 초과 — ' + label + '(제대군인 병역 연장 +' + vExt + '세 · 만 ' + vCap + '세 이하) / 내 나이 ' + age + '세' };
+      }
       return { r: 'fail', label: '연령 초과 — ' + label + '(병역 연장 최대 37세) / 내 나이 ' + age + '세' };
     }
     if (hi != null && age > hi) return { r: 'fail', label: '연령 초과 — ' + label + ' / 내 나이 ' + age + '세' };
@@ -1702,7 +1738,15 @@
     if (age == null) return { r: 'need', why: '청년 인턴(만 34세 이하) — 나이 입력하면 바로 대조' };
     if (age <= 34) return { r: 'ok', label: '청년 연령 기준(만 34세 이하) 충족' };
     if (pvVeteranExtExcluded(t)) return { r: 'fail', label: '연령 초과 — 만 34세 이하 / 내 나이 ' + age + '세' };
-    if (age <= 37) return { r: 'need', why: PV_VETERAN_YOUTH_WHY };
+    if (age <= 37) {
+      // v8.7.4.24 — 병역 복무기간: 미입력 확인 필요 · 해당 없음 연장 0 · 1년 미만 +1세 · 1~2년 미만 +2세 · 2년 이상 +3세
+      var ext = pvMilitaryExt(profile);
+      if (ext == null) return { r: 'need', why: PV_VETERAN_YOUTH_WHY };
+      if (ext === 0) return { r: 'fail', label: '연령 초과 — 만 34세 이하 / 병역 연장 해당 없음 / 내 나이 ' + age + '세' };
+      var cap = pvMilitaryCap(ext);
+      if (age <= cap) return { r: 'ok', label: '청년 연령 기준 충족(제대군인 병역 연장 +' + ext + '세 · 만 ' + cap + '세 이하)' };
+      return { r: 'fail', label: '연령 초과 — 만 34세 이하(제대군인 병역 연장 +' + ext + '세 · 만 ' + cap + '세 이하) / 내 나이 ' + age + '세' };
+    }
     return { r: 'fail', label: '연령 초과 — 만 34세 이하(병역 연장 최대 37세) / 내 나이 ' + age + '세' };
   }
 
@@ -2530,6 +2574,8 @@
     pvCityTokenAt: pvCityTokenAt, pvProvTokenAt: pvProvTokenAt, pvRegionProvs: pvRegionProvs, pvLicUniqItems: pvLicUniqItems,
     pvSpecialHintTokens: pvSpecialHintTokens, pvAgeHintParse: pvAgeHintParse, pvAgeLabelOf: pvAgeLabelOf, pvAgeHintCheck: pvAgeHintCheck, pvYouthCheck: pvYouthCheck,
     pvVeteranYouthCtx: pvVeteranYouthCtx, pvYouthInternReq: pvYouthInternReq, pvVeteranExtExcluded: pvVeteranExtExcluded, PV_VETERAN_YOUTH_WHY: PV_VETERAN_YOUTH_WHY,
+    PV_MILITARY_OPTS: PV_MILITARY_OPTS, PV_MILITARY_EXT: PV_MILITARY_EXT, pvMilitaryLabel: pvMilitaryLabel, pvMilitaryServiceOf: pvMilitaryServiceOf, pvMilitaryExt: pvMilitaryExt, pvMilitaryCap: pvMilitaryCap,
+    emptyProfile: emptyProfile, sanitizeProfile: sanitizeProfile, profileSummary: profileSummary, pvMineText: pvMineText,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
     orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
@@ -2805,7 +2851,7 @@
       licenses: (p.licenses || []).slice(),
       experience_years: p.experience_years || 0,
       disability: p.disability || '없음', veteran: p.veteran || '없음',
-      major: p.major || ''
+      major: p.major || '', military_service: ''
     };
   }
   // v8.7.4 — 첫 접속 '빈 상태' 내 조건: 예시 값 자동 채움 금지(내 정보 오인 방지).
@@ -2813,7 +2859,7 @@
     return {
       presetId: 'none', age: null, gender: null, education: '', region: '', regions: [], region_flexible: false,
       employment_allowed: [], licenses: [], experience_years: null,
-      disability: '없음', veteran: '없음', major: ''
+      disability: '없음', veteran: '없음', major: '', military_service: ''
     };
   }
   function isExamplePresetId(id) { return id === SPECIAL_PRESET_ID || /^P[1-5]$/.test(String(id || '')); }
@@ -2843,7 +2889,9 @@
       experience_years: (p.experience_years === null || p.experience_years === undefined || p.experience_years === '') ? null : clampInt(p.experience_years, 0, 60, null),
       disability: p.disability === '있음' ? '있음' : '없음',
       veteran: p.veteran === '취업지원대상자' ? '취업지원대상자' : '없음',
-      major: typeof p.major === 'string' ? p.major : ''
+      major: typeof p.major === 'string' ? p.major : '',
+      // v8.7.4.24 — 병역 복무기간: 남성일 때만 유지(여성·미선택은 ''로 정리 — 숨김 시 판정 영향 0)
+      military_service: (p.gender === '남성' && typeof p.military_service === 'string' && Object.prototype.hasOwnProperty.call(PV_MILITARY_EXT, p.military_service)) ? p.military_service : ''
     };
     return out;
   }
@@ -2859,6 +2907,7 @@
     if (!p) return true;
     if (p.age != null || p.experience_years != null) return false;
     if (p.gender || p.education || p.major) return false;
+    if (p.military_service) return false;
     if ((p.regions || []).length || p.region || p.region_flexible) return false;
     if ((p.employment_allowed || []).length || (p.licenses || []).length) return false;
     if (p.disability === '있음' || p.veteran === '취업지원대상자') return false;
@@ -3002,7 +3051,8 @@
     var lic = (p.licenses || []).join(', ') || '없음';
     var reg = profileRegionLabel(p);
     return ageLabel(p) + ' ' + (p.gender || '성별 미입력') + ' · ' + (p.education || '학력 미입력') + ' · ' + reg + ' · 경력 ' + (p.experience_years == null ? '미입력' : p.experience_years + '년') + ' · 허용 고용형태 ' + emp + ' · 자격증 ' + lic
-      + (p.disability === '있음' ? ' · 장애 있음' : '') + (p.veteran === '취업지원대상자' ? ' · 취업지원대상자' : '');
+      + (p.disability === '있음' ? ' · 장애 있음' : '') + (p.veteran === '취업지원대상자' ? ' · 취업지원대상자' : '')
+      + (pvMilitaryServiceOf(p) ? ' · 병역 ' + pvMilitaryLabel(pvMilitaryServiceOf(p)) : '');
   }
   function profileSummaryShort(p) {
     var reg = profileRegionLabel(p);
@@ -3169,7 +3219,7 @@
   function specupResult() {
     if (!state.profileSet) return { total: 0, items: [] };
     var p = state.profile;
-    var key = JSON.stringify([p.age, p.gender, p.education, p.region, !!p.region_flexible, p.employment_allowed, p.licenses, p.experience_years, p.disability, p.veteran, p.major, Object.keys(state.openExcludedLocal).sort()]);
+    var key = JSON.stringify([p.age, p.gender, p.education, p.region, !!p.region_flexible, p.employment_allowed, p.licenses, p.experience_years, p.disability, p.veteran, p.major, p.military_service, Object.keys(state.openExcludedLocal).sort()]);
     if (specupMemo.key === key && specupMemo.res) return specupMemo.res;
     var res = specupCompute(UNITS.map(function (r) { return r.unit; }), CERTS, p, { isShown: specupVisible });
     specupMemo.key = key;
@@ -3384,7 +3434,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.24" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -3415,7 +3465,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.24" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3433,7 +3483,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.23" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.24" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -3657,7 +3707,7 @@
     var p = state.profile || {};
     // v8.7.4.7 — 허용 고용형태 · 장애 · 보훈도 시그니처에 포함(토글 시 _pvCache 즉시 무효화)
     // v8.7.4.11 — 희망지역 복수(regions) 포함
-    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, profileRegions(p), p.region_flexible, p.employment_allowed, p.experience_years, p.licenses, p.major, p.disability, p.veteran]);
+    return JSON.stringify([state.profileSet, p.presetId, p.age, p.gender, p.education, p.region, profileRegions(p), p.region_flexible, p.employment_allowed, p.experience_years, p.licenses, p.major, p.disability, p.veteran, p.military_service]);
   }
   function liveVerdictOf(id) {
     if (!state.profileSet) return null;
@@ -5565,6 +5615,13 @@
     h.push('<div class="field"><div class="flabel"><b>성별</b>' + rqChip('선택') + '</div><div class="seg">'
       + ['남성', '여성'].map(function (g) { return '<button type="button" class="' + (p.gender === g ? 'on' : '') + '" data-action="set-gender" data-val="' + g + '">' + g + '</button>'; }).join('')
       + '</div><div class="fhint">비워두면 성별 제한 문구만 확인 필요로 표시</div></div>');
+    // v8.7.4.24 — 병역 복무기간: 성별 '남성'일 때만 '성별' 바로 아래 노출(여성·미선택이면 숨김 — 첫 방문 중립 화면 유지)
+    if (p.gender === '남성') {
+      var msVal = pvMilitaryServiceOf(p);
+      h.push('<div class="field" id="militaryField"><div class="flabel"><b>병역 복무기간</b>' + rqChip('선택') + '</div><div class="seg mil-seg" role="group" aria-label="병역 복무기간">'
+        + PV_MILITARY_OPTS.map(function (o) { return '<button type="button" class="' + (msVal === o[0] ? 'on' : '') + '" data-action="set-military" data-val="' + o[0] + '" aria-pressed="' + (msVal === o[0]) + '">' + o[1] + '</button>'; }).join('')
+        + '</div><div class="fhint">청년(만 34세 이하) 공고는 복무기간만큼 연령 상한이 늘어나요(최대 만 37세) · 미입력이면 확인 필요</div></div>');
+    }
     h.push('<div class="field"><div class="flabel"><b>최종 학력</b>' + rqChip('선택') + '</div>'
       + '<select class="sel-input" data-field="education"><option value=""' + (!p.education ? ' selected' : '') + '>학력 선택</option>' + EDUS.map(function (e) { return '<option value="' + e + '"' + (p.education === e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>'
       + '<div class="fhint">비워두면 학력 없음으로 계산 — 학력 제한 공고는 조건 미달</div></div>');
@@ -6939,7 +6996,18 @@
       render();
       if (fsMain) fsMain.scrollTop = fsTop;
     }
-    else if (action === 'set-gender') { markCustom(); state.profile.gender = el.dataset.val; saveProfile(); render(); }
+    else if (action === 'set-gender') {
+      markCustom(); state.profile.gender = el.dataset.val;
+      if (state.profile.gender !== '남성') state.profile.military_service = '';   // v8.7.4.24 — 여성·미선택이면 병역 복무기간 초기화(숨김)
+      saveProfile(); render();
+    }
+    else if (action === 'set-military') {
+      // v8.7.4.24 — 병역 복무기간 칩: '' (미입력) · none · under1 · 1to2 · 2plus
+      markCustom();
+      var mv = el.dataset.val || '';
+      state.profile.military_service = Object.prototype.hasOwnProperty.call(PV_MILITARY_EXT, mv) ? mv : '';
+      saveProfile(); render();
+    }
     else if (action === 'toggle-emp') { markCustom(); toggleArr(state.profile.employment_allowed, el.dataset.val); saveProfile(); render(); }
     else if (action === 'toggle-region') {
       // v8.7.4.11 — 희망지역 복수 선택 칩 토글(전남·광주 포함 17개 시·도 각각 독립)
