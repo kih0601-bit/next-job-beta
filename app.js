@@ -941,14 +941,39 @@
   var QUALITY_CUT_MIN = 5;
   var PV_AVAIL = 'avail', PV_CHECK = 'check', PV_FAIL = 'fail';
   var PV_LABEL = { avail: '지원 가능', check: '확인 필요', fail: '조건 미달' };
-  var PV_DI = { NEED: 0, PAY: 1, OK: 2, EV: 3, LIM: 4, TILE: 5, COUNT: 6, PAYCARD: 7, HOURS: 8, UNITS: 9, EDU_T: 10, EDU_X: 11, EXP_T: 12, EXP_X: 13, LIC_T: 14, LIC_X: 15, REG_T: 16, REG_X: 17, REG_SHORT: 18, TIME: 19 };
+  var PV_DI = { NEED: 0, PAY: 1, OK: 2, EV: 3, LIM: 4, TILE: 5, COUNT: 6, PAYCARD: 7, HOURS: 8, UNITS: 9, EDU_T: 10, EDU_X: 11, EXP_T: 12, EXP_X: 13, LIC_T: 14, LIC_X: 15, REG_T: 16, REG_X: 17, REG_SHORT: 18, TIME: 19, HINT: 20 };
   var TIER_STATED = 0, TIER_NORESTRICT = 1, TIER_DIRECT = 2;
   var PV_SEP = ' \u23ce ';
   var PV_RESTRICT = ['학력', '경력', '필수 자격증'];
   var PV_UNCLEAN_RX = /이미지|OCR|스캔|표 레이아웃/;
-  var PV_CITY_PROV = { '포항': '경북', '경주': '경북', '김천': '경북', '안동': '경북', '구미': '경북', '영주': '경북', '영천': '경북', '상주': '경북', '문경': '경북', '경산': '경북', '의성': '경북', '청송': '경북', '영양': '경북', '영덕': '경북', '청도': '경북', '고령': '경북', '성주': '경북', '칠곡': '경북', '예천': '경북', '봉화': '경북', '울진': '경북', '군위': '대구' };
+  // v8.7.4.19 P0-2 — 지역 판정도 전국 시·군 사전을 쓴다(build_live_data.py _CITY_PROV 와 같은 내용).
+  //   · 도시명은 낱말 경계에서 시작하고 '동/로/길/역/읍/면/대로/학교'의 일부가 아닐 때만 인정(구미동→경북 구미 오판 금지)
+  //   · '경북대학교·충남대학교'처럼 기관명 앞 시·도 글자는 지역이 아니다.
+  var PV_CITY_PROV = {
+    // 경북
+    '포항':'경북', '경주':'경북', '김천':'경북', '안동':'경북', '구미':'경북', '영주':'경북', '영천':'경북', '상주':'경북', '문경':'경북', '경산':'경북', '의성':'경북', '청송':'경북', '영양':'경북', '영덕':'경북', '청도':'경북', '고령':'경북', '성주':'경북', '칠곡':'경북', '예천':'경북', '봉화':'경북', '울진':'경북',
+    // 대구
+    '군위':'대구', '달성':'대구', '달서':'대구', '수성':'대구',
+    // 경기
+    '수원':'경기', '성남':'경기', '용인':'경기', '고양':'경기', '부천':'경기', '안산':'경기', '안양':'경기', '화성':'경기', '평택':'경기', '남양주':'경기', '의정부':'경기', '시흥':'경기', '파주':'경기', '김포':'경기', '광명':'경기', '하남':'경기', '오산':'경기', '이천':'경기', '여주':'경기', '양주':'경기', '포천':'경기', '동두천':'경기', '과천':'경기', '군포':'경기', '의왕':'경기', '양평':'경기', '가평':'경기', '연천':'경기', '구리':'경기',
+    // 강원
+    '춘천':'강원', '원주':'강원', '강릉':'강원', '동해':'강원', '태백':'강원', '속초':'강원', '삼척':'강원', '화천':'강원', '철원':'강원', '양구':'강원', '인제':'강원', '홍천':'강원', '횡성':'강원', '평창':'강원', '정선':'강원', '영월':'강원',
+    // 충북
+    '청주':'충북', '충주':'충북', '제천':'충북', '보은':'충북', '옥천':'충북', '영동':'충북', '증평':'충북', '진천':'충북', '괴산':'충북', '음성':'충북', '단양':'충북',
+    // 충남
+    '천안':'충남', '공주':'충남', '보령':'충남', '아산':'충남', '서산':'충남', '논산':'충남', '계룡':'충남', '당진':'충남', '금산':'충남', '부여':'충남', '서천':'충남', '청양':'충남', '홍성':'충남', '예산':'충남', '태안':'충남',
+    // 전북
+    '전주':'전북', '군산':'전북', '익산':'전북', '정읍':'전북', '남원':'전북', '김제':'전북', '완주':'전북', '진안':'전북', '무주':'전북', '장수':'전북', '임실':'전북', '순창':'전북', '고창':'전북', '부안':'전북',
+    // 전남
+    '목포':'전남', '여수':'전남', '순천':'전남', '나주':'전남', '광양':'전남', '담양':'전남', '곡성':'전남', '구례':'전남', '고흥':'전남', '보성':'전남', '화순':'전남', '장흥':'전남', '강진':'전남', '해남':'전남', '영암':'전남', '무안':'전남', '함평':'전남', '영광':'전남', '장성':'전남', '완도':'전남', '진도':'전남', '신안':'전남',
+    // 경남
+    '창원':'경남', '진주':'경남', '통영':'경남', '사천':'경남', '김해':'경남', '밀양':'경남', '거제':'경남', '양산':'경남', '의령':'경남', '함안':'경남', '창녕':'경남', '하동':'경남', '남해':'경남', '함양':'경남', '거창':'경남', '합천':'경남', '산청':'경남',
+    // 제주
+    '서귀포':'제주'
+  };
   var PV_PROV_SHORT = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
   var PV_PROV_LONG = { '서울특별시': '서울', '부산광역시': '부산', '대구광역시': '대구', '인천광역시': '인천', '광주광역시': '광주', '대전광역시': '대전', '울산광역시': '울산', '세종특별자치시': '세종', '경기도': '경기', '강원특별자치도': '강원', '강원도': '강원', '충청북도': '충북', '충청남도': '충남', '전북특별자치도': '전북', '전라북도': '전북', '전라남도': '전남', '경상북도': '경북', '경상남도': '경남', '제주특별자치도': '제주', '제주도': '제주' };
+  var PV_UNIV_RX = /(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)\s*(?:대학교|대학)/g;
 
   function parsedRecordUnclean(rec) {
     if (!rec) return true;
@@ -1003,10 +1028,88 @@
   }
   function pvProvsIn(text) {
     var s = String(text || ''), out = [];
-    for (var lng in PV_PROV_LONG) { if (Object.prototype.hasOwnProperty.call(PV_PROV_LONG, lng) && s.indexOf(lng) !== -1) { var sh = PV_PROV_LONG[lng]; if (out.indexOf(sh) === -1) out.push(sh); s = s.split(lng).join(' '); } }
-    for (var i = 0; i < PV_PROV_SHORT.length; i++) if (s.indexOf(PV_PROV_SHORT[i]) !== -1 && out.indexOf(PV_PROV_SHORT[i]) === -1) out.push(PV_PROV_SHORT[i]);
-    for (var city in PV_CITY_PROV) { if (Object.prototype.hasOwnProperty.call(PV_CITY_PROV, city) && s.indexOf(city) !== -1) { var p = PV_CITY_PROV[city]; if (out.indexOf(p) === -1) out.push(p); } }
+    if (!s) return out;
+    s = s.replace(PV_UNIV_RX, ' ');   // '경북대학교'의 '경북'은 기관명 — 지역 아님
+    for (var lng in PV_PROV_LONG) {
+      if (Object.prototype.hasOwnProperty.call(PV_PROV_LONG, lng) && s.indexOf(lng) !== -1) {
+        var sh = PV_PROV_LONG[lng];
+        if (out.indexOf(sh) === -1) out.push(sh);
+        s = s.split(lng).join(' ');
+      }
+    }
+    // '서울시 강서구'처럼 특별시·광역시를 줄여 쓴 표기
+    for (var mi = 0; mi < 7; mi++) {
+      var metro = ['서울', '부산', '대구', '인천', '대전', '울산', '세종'][mi];
+      s = s.split(metro + '시').join(metro + ' ');
+    }
+    for (var i = 0; i < PV_PROV_SHORT.length; i++) if (pvProvTokenAt(s, PV_PROV_SHORT[i]) >= 0 && out.indexOf(PV_PROV_SHORT[i]) === -1) out.push(PV_PROV_SHORT[i]);
+    for (var city in PV_CITY_PROV) {
+      if (!Object.prototype.hasOwnProperty.call(PV_CITY_PROV, city)) continue;
+      if (pvCityTokenAt(s, city) < 0) continue;
+      var p = PV_CITY_PROV[city];
+      if (out.indexOf(p) === -1) out.push(p);
+    }
     return out;
+  }
+  function pvProvTokenAt(seg, prov) {
+    // 시·도 짧은 이름도 '대구대로·경북대학로' 같은 도로명·학교명의 일부는 지역이 아니다.
+    var from = 0, i;
+    while ((i = seg.indexOf(prov, from)) !== -1) {
+      from = i + 1;
+      if (i > 0 && /[가-힣]/.test(seg.charAt(i - 1))) continue;
+      var rest = seg.slice(i + prov.length);
+      if (rest.indexOf('대로') === 0 || rest.indexOf('대학교') === 0 || rest.indexOf('대학로') === 0 || rest.indexOf('대교') === 0) continue;
+      return i;
+    }
+    return -1;
+  }
+  function pvCityTokenAt(seg, city) {
+    // 도시명이 낱말 경계에서 시작하고 '동/로/길/역/읍/면/대로/학교'의 일부가 아닐 때만 위치를 돌려준다(없으면 -1).
+    var from = 0, i;
+    while ((i = seg.indexOf(city, from)) !== -1) {
+      from = i + 1;
+      if (i > 0 && /[가-힣]/.test(seg.charAt(i - 1))) continue;
+      var rest = seg.slice(i + city.length);
+      if (rest.indexOf('대로') === 0 || rest.indexOf('학교') === 0) continue;
+      if (rest && '동로길역읍면'.indexOf(rest.charAt(0)) !== -1) continue;
+      return i;
+    }
+    return -1;
+  }
+  function pvProvsFromShort(regShort) {
+    // 카드 지역 표기('경기 파주' · '대구 남구·대구 중구' · '전국' · '재택') → 시·도 목록
+    var s = String(regShort || '').trim(), out = [];
+    if (!s) return out;
+    if (/재택|원격/.test(s)) return ['재택'];
+    if (/전국/.test(s)) return ['전국'];
+    var parts = s.split('·');
+    for (var i = 0; i < parts.length; i++) {
+      var toks = parts[i].replace(/\s+/g, ' ').trim().split(' ');
+      for (var k = 0; k < toks.length; k++) {
+        if (PV_PROV_SHORT.indexOf(toks[k]) !== -1) {
+          if (out.indexOf(toks[k]) === -1) out.push(toks[k]);
+          break;
+        }
+        if (toks[k] === '전남광주') {
+          if (out.indexOf('전남') === -1) out.push('전남');
+          if (out.indexOf('광주') === -1) out.push('광주');
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  function pvRegionProvs(text, regShort, jobReg) {
+    // v8.7.4.19 P0-2 — 원문 주소에 시·도가 없으면 정규화 표기(regShort) → API 지역(job.reg) 순으로 폴백한다.
+    var provs = pvProvsIn(text);
+    if (provs.length) return provs;
+    provs = pvProvsFromShort(regShort);
+    if (provs.length) return provs;
+    var rg = String(jobReg || '').trim();
+    if (!rg) return [];
+    if (rg === '전국' || rg === '해외') return [rg];
+    if (rg === '전남광주') return ['전남', '광주'];
+    return PV_PROV_SHORT.indexOf(rg) !== -1 ? [rg] : [];
   }
 
   function pvEduRank(edu) {
@@ -1225,7 +1328,22 @@
     if (hit) return { r: 'ok', matched: hit };
     return { r: 'miss' };
   }
+  // v8.7.4.19 P0-3 — 필수 자격증 항목 정리: 같은 문구 반복은 한 번만(요건 개수 부풀림 방지)
+  function pvLicUniqItems(items) {
+    var out = [], seen = {};
+    for (var i = 0; i < (items || []).length; i++) {
+      var t = String(items[i] == null ? '' : items[i]);
+      var k = t.replace(/\s+/g, ' ').trim();
+      if (!k || seen[k]) continue;
+      seen[k] = 1;
+      out.push(t);
+    }
+    return out;
+  }
   function pvLicItemsResult(items, profile, units) {
+    // v8.7.4.19 P0-3 — ① 같은 문구 중복 제거 후 개수를 센다 ② 고유 항목이 1개면 units가 커도 perUnit 금지
+    //   ③ 모든 고유 항목이 명확히 미달이고 OR·택1 단서가 없으면 fail(예: 방사선사 1항목·3직무 → 조건 미달)
+    items = pvLicUniqItems(items);
     var oks = [], miss = [], needWhy = '', trunc = false;
     for (var i = 0; i < items.length; i++) {
       var t = items[i];
@@ -1236,31 +1354,30 @@
       else miss.push(t);
       if (pvTextTrunc(t)) trunc = true;
     }
-    // v8.7.4.10 — 여러 항목 중 첫 항목만 일치해도 ok 로 반환하던 오판 수정:
-    //   · 모든 항목 충족 = ok
-    //   · 일부만 충족 = 직무별(단위별) 택1 구조(units >= items.length)일 때만 ok,
-    //     아니면 단정하지 않고 확인 필요(per-unit 메시지 또는 복수 자격 요건 확인)
+    var multi = items.length >= 2;               // 직무별(단위별) 택1 구조를 따질 수 있는 건 항목이 2개 이상일 때뿐
     if (oks.length && !miss.length && !needWhy) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
     if (oks.length) {
-      if (units && units >= items.length) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
-      if (units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
+      if (multi && units && units >= items.length) return { r: 'ok', matched: oks[0], label: oks[0] ? (oks[0] + ' 보유') : '자격 충족' };
+      if (multi && units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
       return { r: 'need', why: '복수 자격 요건 중 일부만 일치 — 원문 확인' };
     }
     if (trunc) return { r: 'need', why: '자격 요건 일부만 확인 — 원문 확인' };
     if (needWhy) return { r: 'need', why: needWhy };
-    if (units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
+    if (multi && units && units > items.length) return { r: 'need', perUnit: true, why: '직무 ' + units + '개별 자격 요건 상이 — 직무 선택 후 대조' };
     // fallback: 직무별이 아니면 첫 항목 라벨로 미보유 사유
     return { r: 'fail', label: pvLicLabel(items[0]) };
   }
 
   // ---- 지역 ----
-  function pvRegionCheck(text, profile) {
+  function pvRegionCheck(text, profile, regShort, jobReg) {
     if (profile.region_flexible) return { r: 'ok', label: '지역 무관' };
     var s = String(text || '');
     if (/재택|원격/.test(s)) return { r: 'ok', label: '재택 근무' };
     if (/전\s*지역|전국|16개\s*시/.test(s) && !/최초\s*근무지/.test(s)) return { r: 'ok', label: '전국' };
-    var provs = pvProvsIn(s);
+    var provs = pvRegionProvs(s, regShort, jobReg);
     if (!provs.length) return { r: 'need', why: '근무지 확인 필요' };
+    if (provs.indexOf('전국') !== -1) return { r: 'ok', label: '전국' };
+    if (provs.indexOf('재택') !== -1) return { r: 'ok', label: '재택 근무' };
     var mine = profileRegions(profile);
     if (!mine.length) return { r: 'need', why: '지역 미입력' };
     for (var hi = 0; hi < mine.length; hi++) if (provs.indexOf(mine[hi]) !== -1) return { r: 'ok', label: provs.join('·') };
@@ -1319,6 +1436,8 @@
     if (!disMatch && !disSoft && /장애인\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|제한|특별\s*채용|특별|전용|한정|대상|모집|채용|구분\s*모집|근로자|연주단)/.test(d2)) disMatch = true;
     if (!disMatch && /[-–]\s*(?:중증\s*)?장애인\s*(?=[\(\s]|$)/.test(d)) disMatch = true;
     if (!disMatch && /중증\s*장애인\s*(?:청년|인턴|채용|채용공고)/.test(d)) disMatch = true;
+    // v8.7.4.19 P1-6 — '장애인 청년'(중증 없는 표기)도 장애인 전형이다(비장애 사용자 지원 가능 오판 금지)
+    if (!disMatch && /장애인\s*청년/.test(d)) disMatch = true;
     // '장애인'을 줄인 표기(장애전형 · 장애 구분모집 · (장애) · (사무지원(장애)))도 제한 트랙으로 잡는다
     if (!disMatch && !disSoft && /장애\s*(?:전형|특별\s*전형|제한\s*경쟁|제한\s*채용|구분\s*모집)/.test(d2)) disMatch = true;
     if (!disMatch && /[\(\[]\s*장애\s*[\)\]]/.test(d)) disMatch = true;
@@ -1369,6 +1488,79 @@
     if (!txt || !buckets.length) return { r: 'need', why: '고용형태 원문 확인 필요' };
     for (var i = 0; i < buckets.length; i++) if (allowed.indexOf(buckets[i]) !== -1) return { r: 'ok', label: txt + ' 허용' };
     return { r: 'fail', label: txt + ' (허용 고용형태 밖)' };
+  }
+
+  // v8.7.4.19 P1-6 — 연령·특별전형 힌트(다이제스트 20번 칸/판독 레코드)에서 나이 요건을 대조한다.
+  //   · '고령친화직·시니어근로자'는 만 50세 이상 기준(나이 미입력이면 확인 필요)
+  //   · 명시적 '만 N세 이하/미만'·'만 N~M세'는 나이가 있을 때만 미달 판정, 없으면 확인 필요
+  //   · '만 N세 이상'만 있으면 나이를 알 때만 본다(성인 하한은 잡음만 늘린다)
+  function pvSpecialHintTokens(text) {
+    var s = String(text || ''), toks = [];
+    if (!s) return toks;
+    if (s.indexOf('고령친화') !== -1) toks.push('고령친화직');
+    if (/시니어\s*근로자/.test(s)) toks.push('시니어근로자');
+    var m, re = /만?\s*(\d{1,2})\s*세\s*(?:이상)?\s*[~∼\-–]\s*만?\s*(\d{1,2})\s*세\s*(?:이하|미만)?/g;
+    var rest = s;
+    while ((m = re.exec(s))) {
+      rest = rest.split(m[0]).join(' ');
+      var a = Number(m[1]), b = Number(m[2]);
+      if (a >= 14 && a < b && b <= 80 && toks.indexOf('만 ' + a + '~' + b + '세') === -1) toks.push('만 ' + a + '~' + b + '세');
+    }
+    var mx = /만?\s*(\d{1,2})\s*세\s*(?:이하|미만)/g;
+    while ((m = mx.exec(rest))) {
+      var n = Number(m[1]);
+      if (n >= 14 && n <= 80 && toks.indexOf('만 ' + n + '세 이하') === -1) toks.push('만 ' + n + '세 이하');
+    }
+    var mn = /만?\s*(\d{1,2})\s*세\s*이상/g;
+    while ((m = mn.exec(rest))) {
+      var k = Number(m[1]);
+      if (k >= 14 && k <= 80 && toks.indexOf('만 ' + k + '세 이상') === -1) toks.push('만 ' + k + '세 이상');
+    }
+    return toks;
+  }
+  function pvAgeHintCheck(hint, profile) {
+    var s = String(hint || '');
+    if (!s) return null;
+    var raw = (profile && profile.age != null && profile.age !== '') ? Number(profile.age) : null;
+    var age = (raw != null && isFinite(raw) && raw > 0) ? raw : null;
+    if (/고령친화직|시니어근로자/.test(s)) {
+      if (age == null) return { r: 'need', why: '고령친화직(시니어) 채용 — 만 50세 이상 기준 확인' };
+      return age >= 50 ? { r: 'ok', label: '고령친화직 연령 기준 충족' }
+        : { r: 'fail', label: '고령친화직(시니어) 채용 — 만 50세 이상' };
+    }
+    var lo = null, hi = null, label = '';
+    var m = s.match(/만\s*(\d{1,2})~(\d{1,2})세/);
+    if (m) { lo = Number(m[1]); hi = Number(m[2]); label = '만 ' + lo + '~' + hi + '세'; }
+    else {
+      var mx = s.match(/만\s*(\d{1,2})세\s*이하/);
+      var mn = s.match(/만\s*(\d{1,2})세\s*이상/);
+      if (mx) { hi = Number(mx[1]); label = '만 ' + hi + '세 이하'; }
+      if (mn) { lo = Number(mn[1]); if (!label) label = '만 ' + lo + '세 이상'; }
+    }
+    if (lo == null && hi == null) return null;
+    if (age == null) {
+      // 나이를 모를 때는 상한(청년 등)만 확인 필요로 둔다 — 하한만 있으면 판정하지 않는다.
+      if (hi != null) return { r: 'need', why: '연령 요건(' + label + ') — 나이 입력 필요' };
+      return null;
+    }
+    if (hi != null && age > hi) return { r: 'fail', label: '연령 요건 ' + label };
+    if (lo != null && age < lo) return { r: 'fail', label: '연령 요건 ' + label };
+    return { r: 'ok', label: '연령 요건 ' + label + ' 충족' };
+  }
+
+  function pvYouthCheck(req, profile, hintUsed) {
+    // v8.7.4.19 P1-6 — '청년인턴·체험형 청년'은 청년고용촉진법상 만 34세 이하 대상이 통상이다.
+    //   · 제목·고용형태에 청년인턴이 있는데 나이를 모르면 '지원 가능'이 아니라 확인 필요
+    //   · 나이가 있으면 34세 이하만 충족
+    //   · '청년미래센터·가족돌봄청년지원'처럼 청년을 대상자로 돕는 직원 공고는 잡지 않는다.
+    if (hintUsed) return null;
+    var t = String(req.title || '') + ' ' + (req.job ? (liveEmpOf(req.job).text || '') : '');
+    if (!/청년\s*(?:인턴|체험형|구직|일자리)/.test(t) || /고령|시니어/.test(t)) return null;
+    var raw = (profile && profile.age != null && profile.age !== '') ? Number(profile.age) : null;
+    var age = (raw != null && isFinite(raw) && raw > 0) ? raw : null;
+    if (age == null) return { r: 'need', why: '청년 인턴(만 34세 이하) — 나이 입력하면 바로 대조' };
+    if (age <= 34) return { r: 'ok', label: '청년 연령 기준(만 34세 이하) 충족' };
+    return { r: 'need', why: '청년 인턴(만 34세 이하) — 연령 요건 원문 확인' };
   }
 
   function pvChecks(req, profile) {
@@ -1424,8 +1616,10 @@
     // 지역
     (function () {
       var f = req.reg || [TIER_DIRECT, ''];
-      if (f[0] === TIER_DIRECT || !f[1]) return add('지역', f, { r: 'need', why: '근무지 원문 확인 필요' });
-      var res = pvRegionCheck(f[1], profile);
+      // v8.7.4.19 P0-2 — 원문 지역이 비었어도 카드 지역 표기(regShort)·API 지역(job.reg)이 있으면 그것으로 대조한다.
+      var provs = pvRegionProvs(f[1] || '', req.regShort || '', req.job && req.job.reg);
+      if ((f[0] === TIER_DIRECT || !f[1]) && !provs.length) return add('지역', f, { r: 'need', why: '근무지 원문 확인 필요' });
+      var res = pvRegionCheck(f[1] || '', profile, req.regShort || '', req.job && req.job.reg);
       add('지역', f, res);
     })();
     // 고용형태 (v8.7.4.7 — req.job 이 있을 때 · 허용 고용형태가 비어 있으면 적용하지 않음)
@@ -1436,6 +1630,11 @@
     // 대상 제한 (v8.7.4.7 — 제목 기반 특별전형: 장애인 · 보훈 · 취업지원대상자)
     var tc = pvTitleTrackCheck(req.title || (req.job && req.job.title) || '', profile);
     if (tc) add('대상 제한', [TIER_STATED, tc.label || tc.why || ''], tc);
+    // 연령·특별전형 힌트 (v8.7.4.19 P1-6 — 고령친화직·시니어·만 N세)
+    var ah = pvAgeHintCheck(req.hint || '', profile);
+    if (ah) add('연령', [TIER_STATED, String(req.hint || '').slice(0, 40)], ah);
+    var yh = pvYouthCheck(req, profile, !!ah && ah.r !== 'ok');
+    if (yh) add('연령', [TIER_STATED, '청년인턴'], yh);
     return checks;
   }
 
@@ -1481,6 +1680,7 @@
         else if (nc.key === '학력') cores.push(/직무별/.test(nc.why) ? nc.why : '학력 확인 필요 — ' + (nc.why || '원문 확인'));
         else if (nc.key === '경력') cores.push(/직무별/.test(nc.why) ? nc.why : '경력 확인 필요 — ' + (nc.why || '원문 확인'));
         else if (nc.key === '지역') cores.push('근무지 확인 필요');
+        else if (nc.key === '연령') cores.push(nc.why || '연령 확인 필요');
         else if (nc.key === '고용형태') cores.push(nc.why || '고용형태 원문 확인 필요');
         else if (nc.key === '대상 제한') cores.push(nc.why || '지원 대상 확인 필요');
         else cores.push(nc.key + ' 확인 필요');
@@ -1527,6 +1727,7 @@
     return { need: d[PV_DI.NEED], ok: d[PV_DI.OK], ev: d[PV_DI.EV], lim: d[PV_DI.LIM], units: d[PV_DI.UNITS] || 0,
       edu: [d[PV_DI.EDU_T], d[PV_DI.EDU_X] || ''], exp: [d[PV_DI.EXP_T], d[PV_DI.EXP_X] || ''],
       lic: [d[PV_DI.LIC_T], d[PV_DI.LIC_X] || ''], reg: [d[PV_DI.REG_T], d[PV_DI.REG_X] || ''],
+      regShort: d[PV_DI.REG_SHORT] || '', hint: d[PV_DI.HINT] || '',
       title: job ? String(job.title || '') : '', job: job || null };
   }
   function pvRecordReq(rec, job) {
@@ -1545,8 +1746,16 @@
     for (var r = 0; r < PV_RESTRICT.length; r++) if (parsedFieldTier(rec, PV_RESTRICT[r]) === TIER_NORESTRICT) lim++;
     var mf = by['모집분야'] || {};
     var units = (mf.status === PARSED_STATUS.OK && mf.items) ? mf.items.length : 0;
+    // v8.7.4.19 P1-6 — 판독 레코드 경로도 다이제스트와 같은 연령·특별전형 힌트를 만든다(모집분야 값·인용문 포함).
+    var hintParts = [];
+    for (var hi2 = 0; hi2 < fields.length; hi2++) {
+      var fx = fields[hi2];
+      for (var ii = 0; ii < fx.items.length; ii++) { hintParts.push(String(fx.items[ii].value || '')); hintParts.push(String(fx.items[ii].quote || '')); }
+      for (var ni = 0; ni < (fx.need || []).length; ni++) hintParts.push(String(fx.need[ni].value || ''));
+    }
+    var hint = pvSpecialHintTokens(hintParts.join(' \n ')).join('; ');
     return { need: need, ok: ok, ev: ev, lim: lim, units: units, edu: ft('학력'), exp: ft('경력'), lic: ft('필수 자격증'), reg: ft('지역'),
-      title: job ? String(job.title || '') : '', job: job || null };
+      regShort: '', hint: hint, title: job ? String(job.title || '') : '', job: job || null };
   }
   function pvFactLine(req) {
     // 내 조건 미입력(또는 대조 전) 카드의 사실 요약 한 줄 — 확인된 값과 3단계 상태만으로 만든다.
@@ -2119,6 +2328,8 @@
     pvDigestReq: pvDigestReq, pvRecordReq: pvRecordReq, pvVerdict: pvVerdict, pvFactLine: pvFactLine,
     pvEduItem: pvEduItem, pvExpItem: pvExpItem, pvExpItemResolved: pvExpItemResolved, pvLicItemsResult: pvLicItemsResult, pvLicenseHeld: pvLicenseHeld, pvRegionCheck: pvRegionCheck, pvChecks: pvChecks,
     pvSplit: pvSplit, pvProvsIn: pvProvsIn, pvEduRank: pvEduRank,
+    pvCityTokenAt: pvCityTokenAt, pvProvTokenAt: pvProvTokenAt, pvRegionProvs: pvRegionProvs, pvLicUniqItems: pvLicUniqItems,
+    pvSpecialHintTokens: pvSpecialHintTokens, pvAgeHintCheck: pvAgeHintCheck, pvYouthCheck: pvYouthCheck,
     pvTitleTrackCheck: pvTitleTrackCheck, pvEmpCheck: pvEmpCheck, empBucketsOf: empBucketsOf,
     liveDeadlineTime: liveDeadlineTime, liveDdayTimePast: liveDdayTimePast, liveDeadlinePast: liveDeadlinePast, pvProfileSig: pvProfileSig,
     orgNorm: orgNorm, followedOrgSanitize: followedOrgSanitize, orgCatalog: orgCatalog, orgSearchCatalog: orgSearchCatalog,
@@ -2960,7 +3171,7 @@
   function specupHeroTopHtml(postings) {
     var h = [];
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.18" alt="SPEC UP" width="96" height="64" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="96" height="64" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">' + esc(postings) + '공고 기준</span>');
     h.push('</div>');
@@ -2991,7 +3202,7 @@
     var h = [];
     h.push('<section class="specup-card ' + (hasItems ? 'specup-card-matched ' : 'specup-card-zero ') + 'specup-live" id="specupHero" aria-label="스펙업">');
     h.push('<div class="spc-top">');
-    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.18" alt="SPEC UP" width="52" height="35" draggable="false">');
+    h.push('<img class="spc-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="52" height="35" draggable="false">');
     h.push('<div class="spc-copy"><p class="spc-title">자격증 1개 더 따면</p><p class="spc-sub">바로 열리는 공고가 더 생겨요</p></div>');
     h.push('<span class="spc-base">실시간 판독 ' + esc(poolN) + '공고 기준</span>');
     h.push('</div>');
@@ -3009,7 +3220,7 @@
     if (!state.profileSet) {
       // ① 조건 미설정(먼저 둘러보기 후) — v8.5: 홈 대청소 · 컴팩트 한 줄 SPEC UP 스트립(가짜 숫자 0 · 공고 목록이 첫 화면 위로)
       h.push('<button type="button" class="specup-slim" id="specupHero" data-action="goto-profile" aria-label="SPEC UP · 내 조건을 입력하고 열리는 공고 찾아보기">');
-      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.18" alt="SPEC UP" width="34" height="23" draggable="false">');
+      h.push('<img class="sps-emblem" src="specup-emblem.png?v=8.7.4.19" alt="SPEC UP" width="34" height="23" draggable="false">');
       h.push('<span class="sps-text"><b class="sps-k">SPEC UP</b> <span class="sps-dot" aria-hidden="true">·</span> 자격증 1개 더 따면 열리는 공고 찾아보기</span>');
       h.push('<span class="sps-arrow" aria-hidden="true">›</span>');
       h.push('</button>');
@@ -5612,6 +5823,18 @@
     // ② 내 조건 ↔ 공고 요건 1:1 대조 (명시된 요건만)
     var CMP_KEYS = ['학력', '경력', '필수 자격증', '지역'];
     var cmpRows = [];
+    function ageCmpRowHtml(ac, set, prof) {
+      // v8.7.4.19 P1-6 — 연령·특별전형(고령친화·청년·만 N세) 대조 줄
+      if (!ac) return '';
+      var cls = ac.r === 'ok' ? 'ok' : ac.r === 'fail' ? 'no' : 'chk';
+      var ico = ac.r === 'ok' ? '✓' : ac.r === 'fail' ? '✗' : '?';
+      var rtx = ac.r === 'ok' ? '✓ 충족' : ac.r === 'fail' ? '✗ 미달' : '? 확인 필요';
+      var reqTxt = ac.label || ac.why || ac.text || '';
+      return '<div class="cmp-row" data-field="연령" data-res="' + esc(ac.r) + '">'
+        + '<div class="cmp-top"><span class="cmp-name"><span class="ico ' + cls + '">' + ico + '</span>연령</span><span class="cmp-res ' + cls + '">' + rtx + '</span></div>'
+        + '<div class="cmp-lines">' + (set ? '<span class="cmp-k">내 조건</span><span class="cmp-v mine">' + esc(pvMineText('연령', prof)) + '</span>' : '')
+        + '<span class="cmp-k">공고 요건</span><span class="cmp-v">' + esc(reqTxt) + '</span></div></div>';
+    }
     for (i = 0; i < CMP_KEYS.length; i++) {
       var fn = CMP_KEYS[i], f = byName[fn];
       if (!f || f.status !== PARSED_STATUS.OK) continue;
@@ -5626,7 +5849,7 @@
         + '<span class="cmp-k">공고 요건</span><span class="cmp-v">' + esc(reqTxt.length > 150 ? reqTxt.slice(0, 149) + '…' : reqTxt) + (f.items.length > 1 ? ' <span class="more">요건 ' + f.items.length + '개</span>' : '') + '</span></div></div>');
     }
     h.push('<div class="sect-h"><span class="h">내 조건 ↔ 공고 요건 1:1 대조</span><span class="s">명시된 요건만</span></div>');
-    h.push('<div class="cmp">' + (cmpRows.length ? cmpRows.join('') : '<div class="cmp-empty">원문에서 확인된 요건이 없어요</div>') + '</div>');
+    h.push('<div class="cmp">' + (cmpRows.length || (chkByKey['연령'] ? 1 : 0) ? cmpRows.join('') + ageCmpRowHtml(chkByKey['연령'], state.profileSet, state.profile) : '<div class="cmp-empty">원문에서 확인된 요건이 없어요</div>') + '</div>');
     // ③ 미기재·미추출 압축 박스 (3단계 상태: 서류 내 제한문구 없음[회색] / 원문 직접 확인[주황])
     var needRows = [];
     for (i = 0; i < fields.length; i++) {
