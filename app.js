@@ -4320,11 +4320,13 @@
     if (!list.length) {
       if (isSet && state.filter === 'avail') {
         // v8.5.2 — 조건 설정 후 기본 '지원 가능' 필터가 0건일 때: 조건부·전체·조건 바꾸기 3개 선택지를 깔끔하게
+        var closedN0 = legacyClosedCount(nwLegacy);
         h.push('<div class="empty empty-avail"><b>현재 조건에 맞는 지원 가능 공고가 없어요</b>'
-          + '<span class="empty-sub">조건을 넓히거나 조건부·전체 공고를 확인해 보세요.</span>'
+          + '<span class="empty-sub">' + (closedN0 > 0 && !state.includeClosedLegacy ? ('이 스냅샷(2026-12-25)의 공고 ' + closedN0 + '건은 이미 마감돼 숨겨 뒀어요.') : '조건을 넓히거나 조건부·전체 공고를 확인해 보세요.') + '</span>'
           + '<div class="empty-actions">'
           + '<button type="button" class="empty-btn" data-action="set-filter" data-filter="cond">조건부 보기</button>'
           + '<button type="button" class="empty-btn" data-action="set-filter" data-filter="all">전체 보기</button>'
+          + (closedN0 > 0 ? '<button type="button" class="empty-btn" data-action="toggle-closed-legacy">마감된 공고 ' + closedN0 + '건 포함 보기</button>' : '')
           + '<button type="button" class="empty-btn primary" data-action="goto-profile">조건 바꾸기</button>'
           + '</div></div>');
       } else {
